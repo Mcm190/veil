@@ -111,6 +111,13 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.Firewall.wixext/5.0.2
+      # Built before the Azure sign-in: GitHub's OIDC token, which the Azure CLI uses for every
+      # new access token, expires five minutes after sign-in, and the build takes longer.
+      - name: Build
+        env:
+          # Fail rather than ship programs without the version information signing checks.
+          VEIL_REQUIRE_WINRES: "1"
+        run: ./packaging/windows/package.ps1 -BuildOnly
       # Azure Artifact Signing signs in with GitHub's OIDC token: the app registration's federated
       # credential accepts it only from the `release` environment, and there is no client secret.
       # Without AZURE_CLIENT_ID and AZURE_TENANT_ID (Azure not set up) the build stays unsigned and sign.ps1 says so.
@@ -128,16 +135,14 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
-      - name: Build, sign, package
+      - name: Sign, package
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
-          # Fail rather than ship programs without the version information signing checks.
-          VEIL_REQUIRE_WINRES: "1"
-        run: ./packaging/windows/package.ps1
+        run: ./packaging/windows/package.ps1 -SkipBuild
       # SignPath Foundation (free code signing for open source): the unsigned MSI and zip go
       # up as a workflow artifact, SignPath signs every program inside them and the MSI
       # (packaging/windows/signpath-artifact-configuration.xml) after Jeremy approves the

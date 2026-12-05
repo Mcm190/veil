@@ -18,8 +18,9 @@
 .EXAMPLE
   pwsh packaging/windows/package.ps1
   pwsh packaging/windows/package.ps1 -SkipBuild
+  pwsh packaging/windows/package.ps1 -BuildOnly
 #>
-param([switch] $SkipBuild)
+param([switch] $SkipBuild, [switch] $BuildOnly)
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Target = 'x86_64-pc-windows-msvc'
@@ -49,6 +50,8 @@ if (-not $SkipBuild) {
     cargo build --release --locked -p veil-app -p veil-node -p veil-probe --target $Target --manifest-path (Join-Path $Root 'Cargo.toml')
   }
 }
+# release.yml builds first, then signs in to Azure: the sign-in lasts only five minutes.
+if ($BuildOnly) { return }
 $Bin = Join-Path $TargetDir "$Target\release"
 
 # PE headers: machine x64 (0x8664); the app is a window program (subsystem 2, no console

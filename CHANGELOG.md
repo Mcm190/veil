@@ -6,6 +6,9 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
 
 ### Changed
 
+- **Windows packages are signed with Azure Artifact Signing**, so the installer and programs
+  carry a publisher signature. This release is the first to test it: if a package turns out
+  unsigned, the release notes say so.
 - **The updater and download links point at UCSLabs/veil**, where the project now lives.
 - A dev build shows a short dev label with its commit in the update row.
 - The invite on an empty stage is a quiet prompt that keeps the nearby code visible.

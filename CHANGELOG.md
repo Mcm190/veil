@@ -2,7 +2,19 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
-## Unreleased
+## 0.1.18, 05/12/2026
+
+### Changed
+
+- **The updater and download links point at UCSLabs/veil**, where the project now lives.
+- A dev build shows a short dev label with its commit in the update row.
+- The invite on an empty stage is a quiet prompt that keeps the nearby code visible.
+
+### Security
+
+- A listener accepts each connection knock once, so a knock copied off the wire no longer
+  reveals its device key.
+- curve25519-dalek 5.1.0 for RUSTSEC-2026-0620.
 
 ### Fixed
 

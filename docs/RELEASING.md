@@ -83,8 +83,8 @@ packages. Never describe them as OS-signed just because the checksum signature i
 
 ## Publish and check
 
-Publishing needs the maintainer's authorization; a request to cut and publish a release
-provides it. Replace generated notes with clear changes, upgrade requirements and known
+Any maintainer may publish ([GOVERNANCE.md](../GOVERNANCE.md#how-decisions-are-made)); a
+maintainer's request to cut and publish a release is that authorization. Replace generated notes with clear changes, upgrade requirements and known
 limits. Publish the verified draft as a normal release and mark it latest.
 
 Read back `draft=false`, `prerelease=false`, the tag and all ten assets. Confirm the

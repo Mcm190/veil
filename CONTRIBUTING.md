@@ -77,9 +77,9 @@ Normal CI does not run the ignored hardware or real-network tests.
 ## Coding standards
 
 Rust code follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) and
-the [Rust style guide](https://doc.rust-lang.org/style-guide/) as applied by `rustfmt`.
-Clippy enforces the rest: CI runs it on all targets with `-D warnings`. Python tools follow
-[PEP 8](https://peps.python.org/pep-0008/).
+the [Rust style guide](https://doc.rust-lang.org/style-guide/), formatted with `rustfmt` (not
+yet enforced in CI, see #140). Clippy enforces the rest: CI runs it on all targets with
+`-D warnings`. Python tools follow [PEP 8](https://peps.python.org/pep-0008/) (not checked).
 
 ## Writing style
 

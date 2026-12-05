@@ -37,8 +37,9 @@ section explains who owns which data.
   membership changes go through MLS commits.
 - **Open design:** the protocol and code are public; the known leaks are listed in
   TRANSPARENCY.md.
-- **No unsafe code** outside the documented FFI modules: the workspace sets
-  `unsafe_code = "forbid"` (TRANSPARENCY.md §5 lists the exceptions).
+- **No unsafe code** outside the documented exceptions (the media FFI modules and the
+  Android launcher): the workspace sets `unsafe_code = "forbid"` (TRANSPARENCY.md §5 lists
+  them).
 
 ## Countering common weaknesses
 
@@ -46,7 +47,7 @@ section explains who owns which data.
 |---|---|---|
 | Memory errors | Rust, `unsafe` forbidden by default | `Cargo.toml` workspace lints |
 | Malformed input from the network | Parsers reject invalid input; fuzzing of the frame, app-message and UPnP parsers | `fuzz/`, `.github/workflows/fuzz.yml` |
-| Weak or misused cryptography | MLS via openmls, RustCrypto and dalek crates, 256-bit keys | [ARCHITECTURE.md §5.1](ARCHITECTURE.md#51-layers) |
+| Weak or misused cryptography | MLS via openmls with `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (128-bit security level), RustCrypto and dalek crates | [ARCHITECTURE.md §5.1](ARCHITECTURE.md#51-layers) |
 | Vulnerable dependencies | cargo-deny advisories in CI and daily, Dependabot | `deny.toml`, `.github/workflows/audit.yml` |
 | Code-level flaws | clippy with `-D warnings`, CodeQL required on `main`, SonarQube Cloud | `.github/workflows/ci.yml`, `codeql.yml` |
 | Tampered updates or workflows | Signed release manifest, Authenticode, pinned actions, zizmor, tag-only release environment | [RELEASING.md](RELEASING.md), [CODE_SIGNING.md](CODE_SIGNING.md) |

@@ -10,8 +10,9 @@ owns the repository, the release environment and the signing accounts.
   [docs/ROADMAP.md](docs/ROADMAP.md) or as an ADR in [docs/adr/](docs/adr/).
 - **Code changes:** go through a pull request. CI must pass, including the required checks
   on `main`. [CODEOWNERS](.github/CODEOWNERS) asks the right maintainer to review.
-- **Releases, signing and supply chain:** the organisation owner decides, following
-  [docs/RELEASING.md](docs/RELEASING.md) and [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
+- **Releases:** any maintainer may cut, tag and publish a release by following
+  [docs/RELEASING.md](docs/RELEASING.md). The organisation owner sets release, signing and
+  supply-chain policy ([docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)) and can stop a release.
 - **Disagreement:** discuss it on the issue or pull request. If the maintainers still
   disagree, the lead maintainer decides product questions and the organisation owner decides
   release and security-process questions.
@@ -30,7 +31,7 @@ secrets and branch protection.
 
 ## Continuity
 
-Veil must keep going if any one person stops. In particular:
+Veil aims to keep going if any one person stops. In particular:
 
 - The code, issues, releases and CI live in the UCSLabs organisation, not a personal account.
 - Release builds and signing run in GitHub Actions. Windows signing uses Azure Artifact
@@ -41,3 +42,7 @@ Veil must keep going if any one person stops. In particular:
   in [docs/RELEASING.md](docs/RELEASING.md).
 - If a maintainer leaves, an organisation owner removes their access and reassigns their
   CODEOWNERS entries.
+
+**Known gap:** UCSLabs has one organisation owner today. If that person stopped, nobody
+could change settings, secrets or branch protection. Adding a second owner is tracked in
+[#141](https://github.com/UCSLabs/veil/issues/141).

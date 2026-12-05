@@ -11,7 +11,7 @@ Please report it privately, not in a public issue:
 2. Choose **Report a vulnerability**.
 3. Say what you found, how to reproduce it, and what an attacker gains.
 
-Only the maintainers see the report. There is no bug bounty.
+Only repository admins and security managers see the report. There is no bug bounty.
 
 ## What happens next
 

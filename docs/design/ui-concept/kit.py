@@ -18,7 +18,32 @@ G = {
 }
 
 
+CHIPS = ("chip", "capsule", "switch", "grabber")
+
+
+def soft(r, w, h, name):
+    """Restrained corners (design-ethos): the radius a shape gets, from the one it asked for.
+
+    Only chips, switches and grabbers stay capsules. Other capsules become rounded
+    rectangles: buttons 10, small labels 6, bars 14. Sheets and panels 16, tiles and rows 12,
+    controls 10. Small radii are kept.
+    """
+    if any(c in name.lower() for c in CHIPS):
+        return r
+    if r * 2 >= min(w, h) - 1:
+        side = min(w, h)
+        return 6 if side <= 28 else 14 if side >= 56 else 10
+    if r >= 20:
+        return 16
+    if r >= 16:
+        return 12
+    if r >= 12:
+        return 10
+    return r
+
+
 def rect(x, y, w, h, fill, r=0, stroke=None, name="Shape", opacity=None):
+    r = soft(r, w, h, name)
     props = {"fill": fill, "cornerRadius": r}
     if r:
         props["cornerSmoothing"] = 0.6  # continuous corners
@@ -55,8 +80,8 @@ def icon(x, y, glyph, size=16, color=TEXT, w=None):
 
 
 def round_button(cx, cy, d, glyph, fill=RAISED, color=TEXT, size=18, name=None):
-    """A circular icon button centred on (cx, cy)."""
-    return [circle(cx - d / 2, cy - d / 2, d, fill, name or f"Button {glyph}"),
+    """A square icon button with restrained corners, centred on (cx, cy)."""
+    return [rect(cx - d / 2, cy - d / 2, d, d, fill, round(d * 0.24), name=name or f"Button {glyph}"),
             icon(cx - d / 2, cy - size * 0.62, glyph, size, color, d)]
 
 

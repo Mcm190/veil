@@ -16,20 +16,25 @@ PEOPLE = [("AM", "Alex Morgan (You)", "#A83E6C", True), ("AO", "Amara Okafor", "
 def up_next_line(label="Design review · 10:30"):
     """The quiet meeting line above the setup chip. Shown only when a meeting is due today."""
     return [icon(566, 650, "cal", 14, MUTED), text(588, 646, label, 14, 400, MUTED),
-            icon(588 + len(label) * 7.7 + 6, 650, "chev", 10, MUTED)]
+            icon(588 + len(label) * 6.1 + 8, 650, "chev", 10, MUTED)]
+
+
+# Home's main group sits lower, so the space above it and below it to the meeting line match.
+DY = 64
+LOGO_Y = 120 + DY  # where the scripts place the real logo
 
 
 def home(meeting=None):
     """Home: one column, one primary action. `meeting` replaces the up-next line (None: default)."""
     kids = [*round_button(1236, 44, 40, "settings", RAISED, MUTED, 16, "Settings"),
-            rect(592, 120, 96, 96, PAGE, name="Logo slot"),
-            text(480, 244, "Sam", 24, 600, TEXT, 320, "center"),
-            icon(686, 252, "pencil", 13, MUTED),
-            *pill(480, 304, 320, 52, "New call", ACCENT, glyph="video"),
-            *field(480, 372, 320, "Paste an invite link", muted=True, h=52),
-            *round_button(774, 398, 36, "arrow", ACCENT, TEXT, 14, "Join"),
-            icon(560, 452, "wifi", 14, LINK),
-            text(582, 448, "Find nearby calls", 14, 400, LINK)]
+            rect(592, LOGO_Y, 96, 96, PAGE, name="Logo slot"),
+            text(480, 244 + DY, "Sam", 24, 600, TEXT, 320, "center"),
+            icon(686, 252 + DY, "pencil", 13, MUTED),
+            *pill(480, 304 + DY, 320, 52, "New call", ACCENT, glyph="video"),
+            *field(480, 372 + DY, 320, "Paste an invite link", muted=True, h=52),
+            *round_button(774, 398 + DY, 36, "arrow", ACCENT, TEXT, 14, "Join"),
+            icon(560, 452 + DY, "wifi", 14, LINK),
+            text(582, 448 + DY, "Find nearby calls", 14, 400, LINK)]
     kids += up_next_line() if meeting is None else meeting
     kids += [rect(510, 720, 260, 36, SURFACE, 18, LINE, "Setup chip"),
              circle(530, 734, 8, SPEAK, "Ready dot"),
@@ -73,8 +78,8 @@ def call_view(grid_w=W, panel=False, header=None):
     rows = [PEOPLE[:cols], PEOPLE[cols:]]
     if panel:
         rows = [PEOPLE[:2], PEOPLE[2:4], PEOPLE[4:]]
-    # Fill the height down to the control bar, keeping tiles no taller than 16:10.
-    th = min(tw * 0.625, (700 - top - gap * (len(rows) - 1)) / len(rows))
+    # Fill the height down to the control bar, keeping tiles no taller than 4:3.
+    th = min(tw * 0.75,(700 - top - gap * (len(rows) - 1)) / len(rows))
     y = top
     for row in rows:
         x0 = (grid_w - (len(row) * tw + (len(row) - 1) * gap)) / 2

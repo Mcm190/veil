@@ -10,7 +10,7 @@ import sys
 
 from kit import (ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT, TILE,
                  circle, field, frame, icon, pill, rect, round_button, text)
-from screens import H, W, call_view, home, prejoin
+from screens import LOGO_Y, H, W, call_view, home, prejoin
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
 LOGO_IN = [int(i) for i in sys.argv[3:8]]
@@ -170,7 +170,7 @@ frame(steps, "0 Notes", -STEP, kids, W, H)
 # The real logo in frames 1 to 5, just above its slot (index 3), so a sheet's scrim covers it.
 for fid in LOGO_IN:
     steps.append({"command": "image.place", "params": {
-        "path": LOGO, "parent": fid, "x": 592, "y": 120, "width": 96, "height": 96,
+        "path": LOGO, "parent": fid, "x": 592, "y": LOGO_Y, "width": 96, "height": 96,
         "name": "Veil logo", "mode": "fit"}})
     steps.append({"command": "node.reparent", "params": {"parent": fid, "index": 3}})
 

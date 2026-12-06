@@ -10,7 +10,7 @@ import sys
 
 from kit import (ACCENT, DANGER, LINE, MUTED, PAGE, RAISED, SPEAK, SURFACE, TEXT, TILE,
                  WARN, avatar, frame, icon, pill, rect, round_button, switch, text)
-from screens import BACK, PEOPLE, call_view, home, prejoin
+from screens import BACK, LOGO_Y, PEOPLE, call_view, home, prejoin
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
 LOGO_IN = [int(i) for i in sys.argv[3:5]]
@@ -141,7 +141,7 @@ for head, body in notes:
     y += 92
 frame(steps, "0 Audit", -STEP, kids, W, H)
 
-for fid, (x, y) in zip(LOGO_IN, [(592, 120), (592, 200)]):
+for fid, (x, y) in zip(LOGO_IN, [(592, LOGO_Y), (592, 200)]):
     steps.append({"command": "image.place", "params": {
         "path": LOGO, "parent": fid, "x": x, "y": y, "width": 96, "height": 96,
         "name": "Veil logo", "mode": "fit"}})

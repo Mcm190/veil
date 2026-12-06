@@ -105,6 +105,8 @@ pub struct View {
     pub reach: Reachable,
     /// See `Call::server_down`.
     pub server_down: bool,
+    /// See `Call::members_apart`.
+    pub members_apart: bool,
     /// Who the host named moderators (`engine/moderation.rs`).
     pub moderators: Vec<PublicId>,
     /// The host named this device a moderator.
@@ -189,6 +191,7 @@ impl Shared {
                 router: RouterPort::Off,
                 reach: Reachable::Unknown,
                 server_down: false,
+                members_apart: false,
                 moderators: Vec::new(),
                 you_moderate: false,
                 hosting: false,
@@ -389,6 +392,7 @@ pub fn apply(
     call.router.clone_from(&view.router);
     call.reach.clone_from(&view.reach);
     call.server_down = view.server_down;
+    call.members_apart = view.members_apart;
     call.epoch = view.epoch;
     call.group.clone_from(&view.group);
     call.moderators = view
@@ -504,6 +508,7 @@ mod tests {
             router: RouterPort::Off,
             reach: Reachable::Unknown,
             server_down: false,
+            members_apart: false,
             moderators: vec![PublicId([2; 32])],
             you_moderate: false,
             hosting: false,

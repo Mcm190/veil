@@ -119,6 +119,26 @@ async fn introduction_lets_two_members_connect_directly() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_made_before_the_target_registers_reaches_it_when_it_does() {
+    let server = start_server();
+    let room = room_tag(&[9; 16]);
+    let mut a = host(server, room).await;
+    let a_key = a.identity.public();
+    // The joiner is admitted (allowed) but its presence has not registered yet.
+    let late = Identity::generate();
+    let late_key = late.public();
+    a.allowed.push(late_key);
+    a.client.allow(a.allowed.clone(), Vec::new()).await.unwrap();
+
+    let asking = tokio::spawn(async move { with_timeout(a.client.introduce(late_key)).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut b = register(server, late, room, a_key, None).await.unwrap();
+    consent(&mut b, a_key, Ask::Introduce).await;
+    let plan = asking.await.unwrap().unwrap();
+    assert_eq!(plan.peer, late_key);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_punch_does_not_wait_as_long_as_a_notice_says() {
     let node = Node::bind(&Identity::generate(), localhost()).unwrap();
     let plan = Punch {

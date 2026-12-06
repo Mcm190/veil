@@ -14,6 +14,16 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   port opening is on.
 - The log says when each media link to another member comes up and how (direct, punched,
   relayed), and once if it has not come up after 20 seconds, on both sides of the link.
+- **The host is warned when guests cannot see each other.** Guests reach each other through
+  the host's own rendezvous. If someone is in the call but has not registered there after 10
+  seconds, the host sees "Guests may not see each other" and veil.log names who. Before, the
+  warning came only when the router refused the second port, and a port that opened but
+  could not be reached went unnoticed.
+- Guests log whether they registered with the call's rendezvous, and why not.
+- **A guest who joins is no longer missed by the others' first dial.** Members ask the
+  rendezvous to introduce them to a new guest as soon as it joins, often before the guest has
+  registered there. That request was dropped, so the first attempt waited out its timeout. The
+  rendezvous now passes it on when the guest registers.
 
 ## 0.1.18, 05/12/2026
 

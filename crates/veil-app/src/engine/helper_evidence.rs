@@ -23,21 +23,39 @@ pub(super) struct HelperWatch {
 impl HelperWatch {
     /// The evidence at start. Write it with [`Self::write`].
     pub fn start(call: &CallNode, needed: bool, hosting: bool) -> Self {
-        Self {
+        let watch = Self {
             connected: call.has_rendezvous(),
             issue: call.helper_issue(),
             needed,
             hosting,
+        };
+        // Hosts log their helper in the host loop.
+        if needed && !hosting {
+            crate::note!("{}", watch.line());
         }
+        watch
     }
 
     /// Rewrites the row when the live state differs. Returns the new connection state.
     pub fn refresh(&mut self, shared: &Shared, call: &CallNode) -> bool {
         if self.observe(call.has_rendezvous(), call.helper_issue()) {
             let watch = *self;
+            if watch.needed && !watch.hosting {
+                crate::note!("{}", watch.line());
+            }
             shared.diagnose(|d| watch.write(d));
         }
         self.connected
+    }
+
+    /// The log line for this state. Other members reach this one through the rendezvous, so
+    /// a missing registration is what a failed member-to-member link most often comes down to.
+    fn line(self) -> String {
+        match (self.connected, self.issue) {
+            (true, _) => String::from("rendezvous: registered in the call's room"),
+            (false, Some(issue)) => format!("rendezvous: not registered: {issue:?}"),
+            (false, None) => String::from("rendezvous: not registered yet"),
+        }
     }
 
     /// Whether `connected` and `issue` change what the report shows.
@@ -116,6 +134,16 @@ mod tests {
         );
         watch.write(&mut report);
         assert_eq!(report.problem, Some(Problem::NoUdpReply));
+    }
+
+    #[test]
+    fn the_log_line_says_whether_and_why_not_registered() {
+        let mut watch = watch();
+        assert_eq!(watch.line(), "rendezvous: not registered: Identity");
+        watch.issue = None;
+        assert_eq!(watch.line(), "rendezvous: not registered yet");
+        watch.connected = true;
+        assert_eq!(watch.line(), "rendezvous: registered in the call's room");
     }
 
     #[test]

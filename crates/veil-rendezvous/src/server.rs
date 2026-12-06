@@ -7,7 +7,8 @@
 //! Consent: an introduction or relay session is only a request until its target accepts
 //! (`ClientMsg::Accept`). Until then the asker learns nothing about the target, not even
 //! that it is online, so holding an invite is not enough to learn members' IP addresses or
-//! to fill their relay slots. Requests expire after `REQUEST_TTL`; each member may have
+//! to fill their relay slots. A request for a member not yet registered reaches it when it
+//! registers. Requests expire after `REQUEST_TTL`; each member may have
 //! `MAX_REQUESTS_PER_MEMBER` open, and `sessions.rs` limits who holds relay sessions.
 //! A link must open its control stream within `CONTROL_WAIT` and register within
 //! `UNREGISTERED_WAIT`, or it is closed.
@@ -65,8 +66,8 @@ const OUTBOX: usize = 64;
 /// A link that opens no control stream in this time is dropped.
 const CONTROL_WAIT: Duration = Duration::from_secs(10);
 
-struct State {
-    rooms: HashMap<RoomKey, Room>,
+pub(crate) struct State {
+    pub(crate) rooms: HashMap<RoomKey, Room>,
     sessions: Sessions<quinn::Connection>,
     /// Requests waiting for their target, scoped to the registered room and host.
     requests: HashMap<(RoomKey, PublicId, PublicId, Ask), Instant>,
@@ -190,6 +191,11 @@ impl RendezvousServer {
             s.total = FairShare::new(bytes_per_second, Instant::now());
         }
         self
+    }
+
+    /// Who is registered here, for the participant running this server (`roster.rs`).
+    pub fn roster(&self) -> crate::roster::Roster {
+        crate::roster::Roster::new(&self.state)
     }
 
     pub fn id(&self) -> PublicId {
@@ -417,7 +423,26 @@ fn handle(
                 },
             );
             *room = Some(key);
-            vec![(outbox.clone(), ServerMsg::Registered { observed })]
+            let mut out = vec![(outbox.clone(), ServerMsg::Registered { observed })];
+            // A member asked for this one before it registered, as when a member dials a
+            // joiner the moment the plan names it: pass the request on now, or it is lost and
+            // the asker waits out its answer timeout. Only the target learns of it, as always.
+            let now = Instant::now();
+            out.extend(
+                s.requests
+                    .iter()
+                    .filter(|((r, _, to, _), at)| {
+                        *r == key && *to == me && now.duration_since(**at) < REQUEST_TTL
+                    })
+                    .map(|((_, from, _, kind), _)| {
+                        let request = ServerMsg::Request {
+                            from: *from,
+                            kind: *kind,
+                        };
+                        (outbox.clone(), request)
+                    }),
+            );
+            out
         }
 
         ClientMsg::Allow { members, passes } => allow(&mut s, room, me, members, passes, outbox),

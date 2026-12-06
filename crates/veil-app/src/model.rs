@@ -185,6 +185,9 @@ pub struct Call {
     pub reach: Reachable,
     /// For a host: the rendezvous server it uses is not answering, and Veil keeps trying.
     pub server_down: bool,
+    /// For a host: someone in the call never reached its own rendezvous, so the others cannot
+    /// reach them (`engine/host/apart.rs`).
+    pub members_apart: bool,
     /// Decisions and chat not yet handed to the engine. Always empty in a demo.
     pub outbox: Vec<Action>,
     /// Chat messages not yet seen with the chat panel open.
@@ -236,6 +239,7 @@ impl Call {
             router: RouterPort::Off,
             reach: Reachable::Unknown,
             server_down: false,
+            members_apart: false,
             outbox: Vec::new(),
             unread: 0,
             moderators: Vec::new(),

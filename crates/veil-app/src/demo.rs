@@ -82,6 +82,7 @@ pub fn call(your_name: &str, is_host: bool, now: Instant) -> Call {
         router: crate::model::RouterPort::Off,
         reach: crate::model::Reachable::Unknown,
         server_down: false,
+        members_apart: false,
         outbox: Vec::new(),
         unread: 0,
         moderators: Vec::new(),

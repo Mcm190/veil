@@ -356,7 +356,13 @@ impl Hosting {
                     }
                 }
                 // Logged and renewed only: whether guests reach the call is checked above.
-                _ = next_v6(&mut self.relay_v6_port) => {}
+                // shortcut: a refused rendezvous pinhole is logged, not shown in People as
+                // `RouterPort::GuestsApart` is for IPv4. Show it there if it proves common.
+                opened = next_v6(&mut self.relay_v6_port) => {
+                    if !opened {
+                        crate::note!("rendezvous: no IPv6 pinhole, so guests on IPv6 may not reach each other");
+                    }
+                }
                 verdict = self.reach.next() => self.shared.update(|view| view.reach = verdict),
             }
             moderated::carry_out(&self.host, &mut self.session, &mut knocks).await;

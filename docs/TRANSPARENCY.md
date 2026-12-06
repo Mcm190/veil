@@ -102,8 +102,8 @@ see this:
 | Relay | Members' IP addresses, encrypted traffic volume and timing |
 | Forwarder | Members' device keys and the room hash (from the host's roster ticket), traffic volume and timing, and each video frame's layer marker: which resolution tier and frame-rate step it is, and whether it is a keyframe. Names and chat pass through it sealed: it sees when one is sent and how large it is, not who sent it or what it says |
 | Other members | Your device key, the display name you chose, your chat messages and reactions, and your IP addresses (IPv4 and, if you have one, your public IPv6 address) unless you use relay-only mode ("Hide my address" in Settings > Connection, off by default). It applies only when you join: a host's invite always carries the host's addresses, and the relay still sees yours. Chat and reactions are not stored: they are gone when the call ends. Members also learn who the host made a moderator and, only while someone moderates, the device keys (no names) of people waiting in the host's lobby, so moderators can admit or decline them. A person declined in that time has had their device key seen by the call's members |
-| Your router | With "Open a port on my router" on, while you host: this computer's LAN address, the ports opened for the call, and that a program called "Veil" asked for them (section 3). With IPv6, also this computer's public IPv6 address, in a PCP request to let the call's port through the router's firewall |
-| Anyone holding an invite link | The host's device key and the addresses in it: the host's LAN address and port, the router's public address and port when the router opened one, the host's public IPv6 address and port when it has one, and any public address set in `VEIL_ADVERTISE`. If the host runs its own rendezvous, also that rendezvous's LAN address and port, and its public port when the router opened one. The desktop app puts these in every invite so a guest can dial directly. Through the rendezvous they can also learn the host's public address, since joiners punch through to the host. They cannot learn any other member's address: a member accepts an introduction only from peers its current routes link to |
+| Your router | With "Open a port on my router" on, while you host: this computer's LAN address, the ports opened for the call, and that a program called "Veil" asked for them (section 3). With IPv6, also this computer's public IPv6 address, in PCP requests to let the call's port through the router's firewall and, when Veil runs its own rendezvous, that rendezvous's port too |
+| Anyone holding an invite link | The host's device key and the addresses in it: the host's LAN address and port, the router's public address and port when the router opened one, the host's public IPv6 address and port when it has one, and any public address set in `VEIL_ADVERTISE`. If the host runs its own rendezvous, also that rendezvous's LAN address and port, its public port when the router opened one, and the host's public IPv6 address with the rendezvous's port when the host has one (not in Local only). The desktop app puts these in every invite so a guest can dial directly. Through the rendezvous they can also learn the host's public address, since joiners punch through to the host. They cannot learn any other member's address: a member accepts an introduction only from peers its current routes link to |
 
 **Persistent calls (unreleased, ADR 0010).** Off unless the host switches on **Persistent
 call** before starting. In such a call:
@@ -454,7 +454,11 @@ that allows only permanent UPnP mappings gets one, removed when the call ends; i
 crashes it stays until the router restarts or you remove the "Veil" entry. Veil talks only to
 your default gateway, or for UPnP to the device that answered from that address, and follows
 no redirect or proxy. With the port open, the router's public address goes first in your
-invites, so anyone holding an invite learns it (section 2). To find the default gateway,
+invites, so anyone holding an invite learns it (section 2). With a public IPv6 address (not in
+Local only), Veil also asks the router by PCP for an IPv6 pinhole to let the call's port
+through its firewall, and a second for the rendezvous's port when no rendezvous is set in
+Settings. Each pinhole lasts as long as the call and is removed when it ends. Without port
+opening on, the router's own firewall decides whether IPv6 guests get through. To find the default gateway,
 Veil reads `/proc/net/route` on Linux and runs `route print` on Windows or `route get` on
 macOS. The code is `crates/veil-portmap` and `crates/veil-app/src/engine/router.rs`.
 

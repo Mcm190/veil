@@ -9,11 +9,13 @@
 //! - "Full link" shows only when the link on screen is a short one, and "QR code" only in a
 //!   real call.
 //! - The stage prompt is measured each frame and centred on the stage, never above its top.
+//! - Under the link, the host is warned when guests outside may not reach the call
+//!   ([`way_in`]), never before the router has answered.
 
 use eframe::egui::{self, Rect, RichText, pos2, vec2};
 
 use crate::icons::Icon;
-use crate::model::{Action, Call};
+use crate::model::{Action, Call, WayIn};
 use crate::screens::call::CallView;
 use crate::screens::dialog::{Choice, half, one, pair};
 use crate::theme::{self, MUTED};
@@ -130,6 +132,29 @@ fn extras(demo: bool, short: bool) -> Extras {
     }
 }
 
+/// For a host: a line under the link while the Way in is checked, or when guests outside may
+/// not reach the call, with the router guide in its tooltip (`engine/way_in.rs`).
+pub fn way_in(ui: &mut egui::Ui, way_in: &WayIn) {
+    let (text, colour, tip) = match way_in {
+        WayIn::NotNeeded | WayIn::Confirmed => return,
+        WayIn::Checking => ("Checking how guests can reach you…", MUTED, ""),
+        WayIn::Ipv6Only(guide) => (
+            "Only guests with IPv6 may join. Your router did not open an IPv4 port.",
+            theme::WARN,
+            guide.as_str(),
+        ),
+        WayIn::NoneFound(guide) => (
+            "Guests outside your network can't join yet. Your router did not open a port.",
+            theme::WARN,
+            guide.as_str(),
+        ),
+    };
+    let label = ui.label(RichText::new(text).small().color(colour));
+    if !tip.is_empty() {
+        label.on_hover_text(tip);
+    }
+}
+
 /// The prompt's height before it has been measured once.
 const CARD_GUESS: f32 = 120.0;
 /// The prompt's widest width: room for two buttons, no more.
@@ -141,7 +166,8 @@ fn card_top(top: f32, bottom: f32, height: f32) -> f32 {
 }
 
 /// A quiet prompt in the empty stage while nobody has joined: a line of text, how long the
-/// link works, the nearby code when there is one, and copy (plus QR in a real call). No frame and no raw link, so it reads as
+/// link works, the nearby code when there is one, copy (plus QR in a real call), and the Way in
+/// warning for a host. No frame and no raw link, so it reads as
 /// part of the stage rather than a dialog. Full link and "keep until the call ends" live in
 /// the People panel.
 pub fn card(view: &mut CallView, ui: &mut egui::Ui, area: Rect) {
@@ -173,6 +199,7 @@ pub fn card(view: &mut CallView, ui: &mut egui::Ui, area: Rect) {
                 let (a, b) = pair(ui, width, qr, copy_btn);
                 (show_qr, copy) = (a.clicked(), b.clicked());
             }
+            way_in(ui, &view.call.way_in);
         })
     });
     let measured = shown.response.rect.height();

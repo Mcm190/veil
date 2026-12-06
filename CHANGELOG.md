@@ -2,6 +2,27 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
+## Unreleased
+
+### Changed
+
+- **A host is told when guests outside cannot join.** Under the invite link, the invite card
+  and the phone invite sheet say "Guests outside your network can't join yet" when the router
+  opened no port, or "Only guests with IPv6 may join" when only an unconfirmed IPv6 address is
+  left, with what to do in the tooltip. Nothing shows before the router has answered. The
+  connection report has a new Way in step.
+- **A guest is told why an invite cannot reach the host.** When every address in the invite
+  is private, or IPv6 while the guest has none, the guest is asked to have the host turn on
+  UPnP or forward a port. The Allow guests advice, which only helps a Windows host, is no
+  longer given to guests.
+- **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
+  can often be fixed by a restart or a firmware update.
+
+### Fixed
+
+- **No short link that guests outside cannot open.** The host's own rendezvous' IPv6 address
+  no longer allows a short link until its pinhole has opened. The full link is unchanged.
+
 ## 0.1.19, 06/12/2026
 
 ### Added

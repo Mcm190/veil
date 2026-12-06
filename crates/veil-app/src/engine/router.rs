@@ -82,7 +82,7 @@ impl Router {
                     Event::Open(addr)
                 }
                 Ok(Err(failure)) => {
-                    crate::note!("router: no port opened ({failure})");
+                    crate::note!("{}", log_line(&failure));
                     Event::Failed(guide(&failure, self.port, self.lan))
                 }
                 Err(e) => Event::Failed(format!("Opening a port stopped: {e}")),
@@ -171,6 +171,23 @@ impl PortStatus {
         !matches!(self.call, Side::Opening) && !matches!(self.rendezvous, Side::Opening)
     }
 
+    /// The call port's answer: `None` while opening, `Some(false)` when not asked or failed.
+    pub fn call_opened(&self) -> Option<bool> {
+        match self.call {
+            Side::Opening => None,
+            Side::Open(_) => Some(true),
+            Side::NotAsked | Side::Failed(_) => Some(false),
+        }
+    }
+
+    /// The guide when the call port did not open.
+    pub fn call_guide(&self) -> Option<&str> {
+        match &self.call {
+            Side::Failed(guide) => Some(guide),
+            _ => None,
+        }
+    }
+
     /// What the host is shown.
     pub fn view(&self) -> RouterPort {
         match (&self.call, &self.rendezvous) {
@@ -183,7 +200,23 @@ impl PortStatus {
     }
 }
 
-/// What to do by hand when the router did not open the port.
+/// The log line for a router that opened no port. Silence from both UPnP and PCP is common
+/// with UPnP on in the router, so the line says what else to try.
+fn log_line(failure: &Failure) -> String {
+    let silent = matches!(failure, Failure::Unavailable(tried) if !tried.is_empty()
+        && tried.iter().all(|(_, why)| why == "no answer" || why == "no router answered"));
+    if silent {
+        String::from(
+            "router: no port opened. No router answered UPnP or PCP on this network; if UPnP \
+             is on in the router, restart it or check for a firmware update",
+        )
+    } else {
+        format!("router: no port opened ({failure})")
+    }
+}
+
+/// What to do by hand when the router did not open the port, or was not asked (no ways
+/// tried, with a LAN address).
 pub fn guide(failure: &Failure, port: u16, lan: Option<Ipv4Addr>) -> String {
     match failure {
         Failure::DoubleNat(ip) => format!(
@@ -193,17 +226,19 @@ pub fn guide(failure: &Failure, port: u16, lan: Option<Ipv4Addr>) -> String {
              can still join."
         ),
         Failure::Unavailable(tried) => {
-            let why = if tried.is_empty() {
-                String::from("this computer has no IPv4 address on a local network")
-            } else {
-                failure.to_string()
+            let why = match (tried.is_empty(), lan) {
+                (false, _) => format!(" ({failure})"),
+                (true, None) => {
+                    String::from(" (this computer has no IPv4 address on a local network)")
+                }
+                (true, Some(_)) => String::new(),
             };
             let me = lan.map_or_else(
                 || String::from("this computer"),
                 |ip| format!("this computer ({ip})"),
             );
             format!(
-                "Your router did not open a port ({why}). To let guests on the internet reach \
+                "Your router did not open a port{why}. To let guests on the internet reach \
                  you, either turn on UPnP or NAT-PMP in your router's settings, or forward UDP \
                  port {port} to {me}, then set Call port to {port} and add your public IP and \
                  port under Settings > Connection > Public addresses. They will reach you, \
@@ -231,6 +266,33 @@ mod tests {
         assert!(text.contains("UPnP: no router answered"), "{text}");
         let none = guide(&Failure::Unavailable(Vec::new()), 7710, None);
         assert!(none.contains("no IPv4 address"), "{none}");
+    }
+
+    #[test]
+    fn silence_from_every_router_says_what_to_try() {
+        let silent = Failure::Unavailable(vec![
+            (Protocol::Pcp, "no answer".into()),
+            (Protocol::Upnp, "no router answered".into()),
+        ]);
+        assert_eq!(
+            log_line(&silent),
+            "router: no port opened. No router answered UPnP or PCP on this network; if UPnP \
+             is on in the router, restart it or check for a firmware update"
+        );
+        let refused = Failure::Unavailable(vec![
+            (Protocol::Pcp, "no answer".into()),
+            (Protocol::Upnp, "ConflictInMappingEntry".into()),
+        ]);
+        assert!(log_line(&refused).ends_with("(PCP: no answer; UPnP: ConflictInMappingEntry)"));
+        let unasked = guide(
+            &Failure::Unavailable(Vec::new()),
+            7710,
+            Some(Ipv4Addr::LOCALHOST),
+        );
+        assert!(
+            unasked.starts_with("Your router did not open a port. "),
+            "{unasked}"
+        );
     }
 
     #[test]

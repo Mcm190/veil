@@ -32,6 +32,8 @@ pub enum Problem {
     DeviceUnavailable,
     Overloaded,
     Settings,
+    NoWayIn,
+    Ipv6Only,
     NetworkDenied,
     Other,
 }
@@ -55,6 +57,8 @@ impl Problem {
             Self::DeviceUnavailable => "Capture device unavailable",
             Self::Overloaded => "The call could not keep up",
             Self::Settings => "Connection choices cannot be used together",
+            Self::NoWayIn => "None found",
+            Self::Ipv6Only => "IPv6 only",
             Self::NetworkDenied => "Network access denied by the system",
             Self::Other => "The call stopped before this step completed",
         }
@@ -103,6 +107,9 @@ impl Problem {
             }
             Self::NetworkDenied => {
                 "Check the system's network permissions and firewall policy for Veil."
+            }
+            Self::NoWayIn | Self::Ipv6Only => {
+                "Turn on UPnP or NAT-PMP in the router, or forward the call's UDP port and add the public address under Settings > Connection, or add a public rendezvous."
             }
             Self::Other => {
                 "Review the local connection evidence and try again. Share only the previewed report if you need help."
@@ -172,17 +179,19 @@ pub enum Step {
     Invitation,
     Helper,
     Forwarder,
+    WayIn,
     Hosting,
     HostConnection,
     Admission,
     Membership,
 }
 impl Step {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Socket,
         Self::Invitation,
         Self::Helper,
         Self::Forwarder,
+        Self::WayIn,
         Self::Hosting,
         Self::HostConnection,
         Self::Admission,
@@ -194,6 +203,7 @@ impl Step {
             Self::Invitation => "Invitation",
             Self::Helper => "Helper connection",
             Self::Forwarder => "Forwarder check",
+            Self::WayIn => "Way in",
             Self::Hosting => "Permission to host",
             Self::HostConnection => "Host connection",
             Self::Admission => "Host admission",
@@ -245,7 +255,7 @@ pub struct Report {
     pub ended: bool,
     pub end: Option<End>,
     pub reconnecting: bool,
-    pub steps: [State; 8],
+    pub steps: [State; 9],
     pub problem: Option<Problem>,
     pub endpoints: Vec<(bool, NodeAddr)>,
 }

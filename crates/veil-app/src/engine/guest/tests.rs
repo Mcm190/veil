@@ -175,21 +175,51 @@ fn held_chat_checks_payload_limits_and_terminal_events_always_interrupt() {
 
 #[test]
 fn join_errors_read_plainly() {
-    assert_eq!(join_error(&CallError::Timeout), "The host did not answer.");
-    assert!(join_error(&CallError::Closed).starts_with("Could not reach the call"));
+    assert_eq!(
+        join_error(&CallError::Timeout, false),
+        "The host did not answer."
+    );
+    assert!(join_error(&CallError::Closed, false).starts_with("Could not reach the call"));
     let unreachable = CallError::Net(veil_net::NetError::Timeout);
-    let text = join_error(&unreachable);
+    // Allow guests is Windows host advice and was wrong for other hosts: the host's own
+    // screens say it, a guest's do not.
+    let text = join_error(&unreachable, false);
     assert!(
-        text.contains("press Allow guests"),
-        "one space at the line join: {text}"
+        text.starts_with("Could not reach the host. Its firewall may be blocking Veil. ("),
+        "{text}"
+    );
+    assert!(!text.contains("Allow guests"), "{text}");
+    let text = join_error(&unreachable, true);
+    assert!(
+        text.contains("did not open a port: ask the host to turn on UPnP, or to forward a port (Settings > Connection)."),
+        "one space at each line join: {text}"
+    );
+}
+
+#[test]
+fn an_invite_with_only_private_addresses_reaches_nobody_outside() {
+    let addr = |text: &str| -> std::net::SocketAddr { text.parse().unwrap() };
+    let (lan, v6) = (addr("192.168.1.20:7710"), addr("[2a00:23c5::1]:7710"));
+    assert!(none_reachable(
+        &[lan, addr("127.0.0.1:7710"), addr("[fe80::1]:7710")],
+        true
+    ));
+    assert!(
+        none_reachable(&[lan, v6], false),
+        "IPv6 only, and this device has none"
+    );
+    assert!(!none_reachable(&[lan, v6], true), "both have IPv6");
+    assert!(
+        !none_reachable(&[addr("81.2.69.160:7710"), lan], false),
+        "a public IPv4 address"
     );
 }
 
 #[test]
 fn a_used_invite_is_not_blamed_on_the_host() {
-    let used = join_error(&CallError::Refused(RefuseReason::TokenUsed));
+    let used = join_error(&CallError::Refused(RefuseReason::TokenUsed), true);
     assert!(used.contains("ask the host for your own"), "{used}");
     assert!(used.contains("one person"), "{used}");
-    let declined = join_error(&CallError::Refused(RefuseReason::DeclinedByHost));
+    let declined = join_error(&CallError::Refused(RefuseReason::DeclinedByHost), true);
     assert_eq!(declined, "The host did not let you in.");
 }

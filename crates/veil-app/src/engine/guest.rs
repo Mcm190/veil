@@ -17,6 +17,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{Receiver, UnboundedReceiver};
@@ -79,6 +80,7 @@ pub async fn run(
     shared.diagnose(|d| {
         d.set(Step::Invitation, State::Passed);
         d.set(Step::Hosting, State::Skipped);
+        d.set(Step::WayIn, State::Skipped);
         for addr in invite.addrs.iter().filter_map(|a| a.parse().ok()) {
             d.endpoint(
                 false,
@@ -199,7 +201,10 @@ pub async fn run(
                 let step = if d.steps[Step::HostConnection as usize] == State::Passed { Step::Admission } else { Step::HostConnection };
                 d.set(step, State::Failed(Problem::call(&e)));
             });
-            join_error(&e)
+            // Only outside Local only, whose invites are private by design.
+            let have_v6 = veil_net::family::global_ipv6().is_some();
+            let addrs: Vec<SocketAddr> = invite.addrs.iter().filter_map(|a| a.parse().ok()).collect();
+            join_error(&e, !config.local_only && none_reachable(&addrs, have_v6))
         })?,
         () = wait_for_leave(&mut commands) => return Ok(()),
     };
@@ -512,7 +517,17 @@ async fn wait_for_leave(commands: &mut UnboundedReceiver<Command>) {
     }
 }
 
-fn join_error(e: &CallError) -> String {
+/// Whether no invite address can be reached from this device's network: each is private,
+/// loopback or link local, or IPv6 while this device has no public IPv6 address (`have_v6`).
+fn none_reachable(addrs: &[SocketAddr], have_v6: bool) -> bool {
+    !addrs.iter().any(|a| {
+        let ip = a.ip().to_canonical();
+        invites::is_public(ip) && (ip.is_ipv4() || have_v6)
+    })
+}
+
+/// What a guest is told when joining fails. `nothing_reachable`: see [`none_reachable`].
+fn join_error(e: &CallError, nothing_reachable: bool) -> String {
     match e {
         CallError::Refused(RefuseReason::DeclinedByHost) => {
             String::from("The host did not let you in.")
@@ -533,12 +548,17 @@ fn join_error(e: &CallError) -> String {
             String::from("Update Veil to join this call.")
         }
         CallError::Timeout => String::from("The host did not answer."),
-        // Windows blocks inbound UDP for an app with no firewall rule, which looks exactly
-        // like this from the guest's side; the host's own invite lists only its addresses.
-        CallError::Net(_) | CallError::Rendezvous(_) => format!(
-            "Could not reach the host. Its firewall may be blocking Veil: the host can press \
-             Allow guests before starting the call. ({e})"
+        // The host's router opened no port, so only the host's own network could join.
+        CallError::Net(_) | CallError::Rendezvous(_) if nothing_reachable => String::from(
+            "This invite has no address your network can reach. The host's router did not \
+             open a port: ask the host to turn on UPnP, or to forward a port (Settings > \
+             Connection).",
         ),
+        // A firewall looks exactly like this from the guest's side. Allow guests is advice for
+        // the host's own screens, since only a Windows host has it.
+        CallError::Net(_) | CallError::Rendezvous(_) => {
+            format!("Could not reach the host. Its firewall may be blocking Veil. ({e})")
+        }
         other => format!("Could not reach the call: {other}"),
     }
 }

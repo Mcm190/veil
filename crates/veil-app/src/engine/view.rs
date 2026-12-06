@@ -22,7 +22,9 @@ use super::names::labels;
 use super::stats::{Decoded, Stats};
 use crate::convert::Rgba;
 use crate::media::lock;
-use crate::model::{Call, CallStatus, LinkPath, Participant, Reachable, RouterPort, Waiting};
+use crate::model::{
+    Call, CallStatus, LinkPath, Participant, Reachable, RouterPort, Waiting, WayIn,
+};
 
 /// Chat messages and reactions that may wait for the interface; more drop the oldest.
 const CHAT_QUEUE: usize = 256;
@@ -110,6 +112,7 @@ pub struct View {
     pub lobby: Vec<Knocker>,
     pub router: RouterPort,
     pub reach: Reachable,
+    pub way_in: WayIn,
     /// See `Call::server_down`.
     pub server_down: bool,
     /// See `Call::members_apart`.
@@ -198,6 +201,7 @@ impl Shared {
                 lobby: Vec::new(),
                 router: RouterPort::Off,
                 reach: Reachable::Unknown,
+                way_in: WayIn::NotNeeded,
                 server_down: false,
                 members_apart: false,
                 moderators: Vec::new(),
@@ -400,6 +404,7 @@ pub fn apply(
     call.lobby_on = view.lobby_on;
     call.router.clone_from(&view.router);
     call.reach.clone_from(&view.reach);
+    call.way_in.clone_from(&view.way_in);
     call.server_down = view.server_down;
     call.members_apart = view.members_apart;
     call.epoch = view.epoch;
@@ -517,6 +522,7 @@ mod tests {
             }],
             router: RouterPort::Off,
             reach: Reachable::Unknown,
+            way_in: WayIn::NotNeeded,
             server_down: false,
             members_apart: false,
             moderators: vec![PublicId([2; 32])],

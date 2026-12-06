@@ -65,8 +65,8 @@ const OUTBOX: usize = 64;
 /// A link that opens no control stream in this time is dropped.
 const CONTROL_WAIT: Duration = Duration::from_secs(10);
 
-struct State {
-    rooms: HashMap<RoomKey, Room>,
+pub(crate) struct State {
+    pub(crate) rooms: HashMap<RoomKey, Room>,
     sessions: Sessions<quinn::Connection>,
     /// Requests waiting for their target, scoped to the registered room and host.
     requests: HashMap<(RoomKey, PublicId, PublicId, Ask), Instant>,
@@ -190,6 +190,11 @@ impl RendezvousServer {
             s.total = FairShare::new(bytes_per_second, Instant::now());
         }
         self
+    }
+
+    /// Who is registered here, for the participant running this server (`roster.rs`).
+    pub fn roster(&self) -> crate::roster::Roster {
+        crate::roster::Roster::new(&self.state)
     }
 
     pub fn id(&self) -> PublicId {

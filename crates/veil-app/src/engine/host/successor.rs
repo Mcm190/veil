@@ -23,6 +23,7 @@ use veil_call::{CallNode, HostEvent, HostHandle, Promotion, RelayAddrs};
 use veil_net::NodeAddr;
 use veil_security::Identity;
 
+use super::apart::{OwnRoom, Unregistered};
 use super::hosting::Hosting;
 use super::{Own, check, hosted_addresses, new_invite, own_server, publish_addresses};
 use crate::engine::helper_evidence::HelperWatch;
@@ -38,6 +39,7 @@ pub(in crate::engine) struct Prepared {
     pub contact: Vec<u8>,
     rendezvous: NodeAddr,
     rendezvous6: Option<Ipv6Addr>,
+    own_room: Option<OwnRoom>,
     configured: Option<NodeAddr>,
     forwarder: Option<NodeAddr>,
     relay: RelayAddrs,
@@ -62,8 +64,8 @@ pub(in crate::engine) async fn prepare(
         veil_net::family::global_ipv6()
     };
     let configured = resolve(config.rendezvous.as_ref(), "rendezvous").await?;
-    let (rendezvous, rendezvous6) = match configured {
-        Some(addr) => (addr, None),
+    let (rendezvous, rendezvous6, own_room) = match configured {
+        Some(addr) => (addr, None, None),
         None => own_server(lan, Own::Rendezvous, identity, room_id, config.local_only, v6)?,
     };
     let forwarder = match (resolve(config.forwarder.as_ref(), "forwarder").await?, configured) {
@@ -83,6 +85,7 @@ pub(in crate::engine) async fn prepare(
         contact,
         rendezvous,
         rendezvous6,
+        own_room,
         configured,
         forwarder,
         relay,
@@ -144,6 +147,7 @@ pub(in crate::engine) async fn take_over(
     let Prepared {
         rendezvous,
         rendezvous6,
+        own_room,
         configured,
         forwarder,
         relay,
@@ -211,6 +215,8 @@ pub(in crate::engine) async fn take_over(
         v6_port,
         rendezvous6,
         relay_v6_port,
+        own_room,
+        apart: Unregistered::default(),
         at6: None,
         reach,
         persistent: true,
@@ -237,6 +243,7 @@ mod tests {
             contact: seal(&me, room, 3, &addrs, &relay).unwrap(),
             rendezvous: node,
             rendezvous6: None,
+            own_room: None,
             configured: None,
             forwarder: None,
             relay: relay.clone(),

@@ -148,7 +148,27 @@ fn reach(ui: &mut egui::Ui, reach: &Reachable) {
 pub(crate) fn host_status(view: &CallView, ui: &mut egui::Ui) {
     server(ui, view.call.server_down);
     router(ui, &view.call.router);
+    apart(ui, view.call.members_apart, &view.call.router);
     reach(ui, &view.call.reach);
+}
+
+/// For a host: someone in the call never reached the host's own rendezvous, so the others
+/// cannot link to them. Not shown again when the router line already says so.
+fn apart(ui: &mut egui::Ui, apart: bool, port: &RouterPort) {
+    if !apart || matches!(port, RouterPort::GuestsApart(_)) {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("Guests may not see each other")
+            .small()
+            .color(theme::WARN),
+    )
+    .on_hover_text(
+        "Someone reached you but not your rendezvous, the server guests use to reach each \
+         other, so the others cannot see or hear them. veil.log names who. To fix this, add \
+         a public veil-node under Settings > Connection > Rendezvous and relay.",
+    );
 }
 
 fn people(view: &mut CallView, playback: &Playback, ui: &mut egui::Ui, now: Instant) {

@@ -56,6 +56,7 @@ use veil_net::{Node, NodeAddr};
 use veil_rendezvous::{Refusal, RendezvousServer, room_tag};
 use veil_security::Identity;
 
+mod apart;
 mod forwarder_check;
 mod hosting;
 mod moderated;
@@ -129,8 +130,8 @@ pub async fn run(
         (Some(node), Some(_)) => node.resolve_ipv6().await,
         _ => None,
     };
-    let (rendezvous, rendezvous6) = match configured {
-        Some(addr) => (addr, None),
+    let (rendezvous, rendezvous6, own_room) = match configured {
+        Some(addr) => (addr, None, None),
         None => own_server(lan, Own::Rendezvous, &identity, room_id, config.local_only, v6)?,
     };
     let forwarder = match (
@@ -271,6 +272,8 @@ pub async fn run(
         v6_port,
         rendezvous6,
         relay_v6_port,
+        own_room,
+        apart: apart::Unregistered::default(),
         at6,
         reach,
         persistent,
@@ -362,7 +365,7 @@ enum Own {
 /// Starts a rendezvous or forwarder for this call only: it serves `host`'s room `room_id` and
 /// refuses everyone else's, so strangers who find its port cannot use this upload.
 /// Returns its node and, for a rendezvous given the host's public IPv6 address `v6`, that
-/// address when it listens there too.
+/// address when it listens there too, and its room to read who registered.
 fn own_server(
     lan: Option<IpAddr>,
     kind: Own,
@@ -370,7 +373,7 @@ fn own_server(
     room_id: [u8; 16],
     local_only: bool,
     v6: Option<Ipv6Addr>,
-) -> Result<(NodeAddr, Option<Ipv6Addr>), String> {
+) -> Result<(NodeAddr, Option<Ipv6Addr>, Option<apart::OwnRoom>), String> {
     let what = match kind {
         Own::Rendezvous => "rendezvous",
         Own::Forwarder => "forwarder",
@@ -404,19 +407,25 @@ fn own_server(
     };
     // `bind_any` falls back to IPv4 where the system has no dual-stack socket.
     let v6 = v6.filter(|_| dual && !local_only && node.ipv6());
+    let mut own_room = None;
     match kind {
-        Own::Rendezvous => drop(tokio::spawn(
-            RendezvousServer::new(node)
-                .only_room(room_tag(&room_id), host.public())
-                .run(),
-        )),
+        Own::Rendezvous => {
+            let tag = room_tag(&room_id);
+            let server = RendezvousServer::new(node).only_room(tag, host.public());
+            own_room = Some(apart::OwnRoom {
+                roster: server.roster(),
+                tag,
+                host: host.public(),
+            });
+            drop(tokio::spawn(server.run()));
+        }
         Own::Forwarder => drop(tokio::spawn(
             ForwarderServer::new(node, Limits::default())
                 .only_host(host.public())
                 .run(),
         )),
     }
-    Ok((addr, v6))
+    Ok((addr, v6, own_room))
 }
 
 /// The link to show for `full`: a short one when that works as well, otherwise `full` itself.

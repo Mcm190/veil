@@ -19,6 +19,7 @@ use veil_call::{CallNode, HostEvent, HostHandle, RelayAddrs};
 use veil_net::NodeAddr;
 use veil_security::PublicId;
 
+use super::apart::{OwnRoom, Unregistered};
 use super::forwarder_check::{PendingPlan, checked_plan, finish_checked_plan, own_check};
 use super::{
     check, close_router, hosted_addresses, moderated, new_invite, next_router, next_v6,
@@ -65,6 +66,9 @@ pub(in crate::engine) struct Hosting {
     pub rendezvous6: Option<Ipv6Addr>,
     /// That rendezvous port's IPv6 pinhole, asked for with the call's.
     pub relay_v6_port: Option<V6Port>,
+    /// The host's own rendezvous room, when it runs one (`apart.rs`).
+    pub own_room: Option<OwnRoom>,
+    pub apart: Unregistered,
     pub at6: Option<SocketAddr>,
     pub reach: Reachability,
     pub persistent: bool,
@@ -115,6 +119,28 @@ impl Hosting {
             })
             .collect();
         self.shared.update(|view| view.handover.choices = shown);
+    }
+
+    /// Notes members in the call that never registered on this host's own rendezvous, so other
+    /// members cannot reach them, and warns while any are (`apart.rs`).
+    fn check_apart<L>(&mut self, roster: &[(L, PublicId)], me: PublicId) {
+        let Some(own) = &self.own_room else { return };
+        let others: Vec<PublicId> = roster.iter().map(|(_, d)| *d).filter(|d| *d != me).collect();
+        let change = self.apart.check(&others, &own.registered(), Instant::now());
+        for member in &change.late {
+            crate::note!(
+                "rendezvous: {} is in the call but not registered here, so other members cannot reach it",
+                short(member)
+            );
+        }
+        for member in &change.back {
+            crate::note!("rendezvous: {} registered", short(member));
+        }
+        if change.apart != self.apart.shown {
+            self.apart.shown = change.apart;
+            let apart = change.apart;
+            self.shared.update(|view| view.members_apart = apart);
+        }
     }
 
     /// Runs the call until this device leaves it, ends it or hands it over.
@@ -267,6 +293,7 @@ impl Hosting {
                         let down = self.server_down;
                         self.shared.update(|view| view.server_down = down);
                     }
+                    self.check_apart(&roster, me);
                     if self.persistent && handing.is_none()
                         && let Ok(choices) = self.host.choices().await
                     {

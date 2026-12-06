@@ -44,6 +44,7 @@ pub mod limit;
 pub mod protocol;
 pub mod reach;
 mod room;
+pub mod roster;
 pub mod server;
 mod sessions;
 mod streams;
@@ -54,6 +55,7 @@ use std::fmt;
 pub use client::{Punch, Reach, RendezvousClient, check_reach, punch};
 pub use invites::{FetchError, fetch_invite, store_invite};
 pub use protocol::{Ask, Refusal, room_tag};
+pub use roster::Roster;
 pub use server::RendezvousServer;
 pub use socket::RelaySocket;
 

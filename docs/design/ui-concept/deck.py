@@ -2,8 +2,9 @@
 
 Usage: python deck.py   (after the build scripts have exported their PNGs)
 Copies each screen's PNGs into slideshow/d and slideshow/m under short ASCII names and writes
-slideshow/index.html: one self-contained page, one screen per slide, grouped by flow. Arrow
-keys, Page Up and Down, Home and End move between slides; #s-<n> links to a slide.
+slideshow/slides.js: one entry per screen, grouped by flow. slideshow/index.html is the page
+itself, kept by hand; it reads slides.js, so publish both together. Arrow keys, Page Up and
+Down, Home and End move between slides; #s-<n> links to a slide.
 """
 import json
 import pathlib
@@ -207,12 +208,9 @@ def main():
                            "d": copy(desk, "d") if desk else None,
                            "m": copy(phone if "/" in phone else "mobile/" + phone, "m")
                            if phone else None})
-    page = (HERE / "deck_template.html").read_text(encoding="utf-8")
-    data = json.dumps(slides, ensure_ascii=False).replace("</", "<\\/")
-    flows = sum(1 for _ in FLOWS)
-    page = page.replace("/*SLIDES*/[]", data).replace("{{COUNT}}", str(len(slides)))
-    page = page.replace("{{FLOWS}}", str(flows))
-    (OUT / "index.html").write_text(page, encoding="utf-8")
+    data = json.dumps(slides, ensure_ascii=False)
+    (OUT / "slides.js").write_text("// Written by deck.py: one entry per slide. Do not edit by "
+                                   f"hand.\nwindow.VEIL_SLIDES = {data};\n", encoding="utf-8")
     print(f"{len(slides)} slides, {len(list((OUT / 'd').iterdir()))} desktop and "
           f"{len(list((OUT / 'm').iterdir()))} phone PNGs")
 

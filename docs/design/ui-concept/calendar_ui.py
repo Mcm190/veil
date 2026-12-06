@@ -5,10 +5,9 @@ Then: figcraft-cli run out.json --out calendar-ui.figcraft
 Frame ids for the logo come from a dry run without them, as in ui_concept.py.
 Rules: no rail, badge or standing banner; one accent action per screen; actions at the bottom.
 """
-import json
 import sys
 
-from kit import (ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT, TILE,
+from kit import (write_steps, ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT, TILE,
                  circle, field, frame, icon, pill, rect, round_button, text)
 from screens import LOGO_Y, H, W, call_view, home, prejoin
 
@@ -270,5 +269,4 @@ for fid in LOGO_IN:
         "name": "Veil logo", "mode": "fit"}})
     steps.append({"command": "node.reparent", "params": {"parent": fid, "index": 3}})
 
-with open(OUT, "w", encoding="utf-8") as f:
-    json.dump(steps, f, ensure_ascii=False, indent=1)
+write_steps(OUT, steps, indent=1)

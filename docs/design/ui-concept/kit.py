@@ -1,7 +1,26 @@
 """Drawing helpers for FigCraft run scripts: Veil's palette (theme.rs) and layer builders.
 
 Every helper returns node.create params (or a list of them) positioned inside a frame.
+write_steps is the only way a script writes its output: it refuses paths outside the temp
+folder and docs/design, so a mistyped or hostile argument cannot write elsewhere.
 """
+import json
+import os
+import sys
+import tempfile
+
+# Where a script may write: the temp folder (build.py) and the concept folders (docs/design).
+TEMP_ROOT = os.path.realpath(tempfile.gettempdir()) + os.sep
+DESIGN_ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), os.pardir)) + os.sep
+
+
+def write_steps(path, data, indent=None):
+    """Write `data` as JSON to `path`, only inside the temp folder or docs/design."""
+    real = os.path.realpath(path)
+    if not (real.startswith(TEMP_ROOT) or real.startswith(DESIGN_ROOT)):
+        sys.exit(f"refusing to write outside the temp folder or docs/design: {path}")
+    with open(real, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=indent)
 
 PAGE, SURFACE, RAISED, TILE, LINE = "#17161C", "#222129", "#2E2D37", "#292831", "#3D3B47"
 TEXT, MUTED, ACCENT, LINK = "#F3F2F7", "#A7A5B4", "#6E6AF0", "#8683F5"
@@ -140,11 +159,8 @@ class Board:
         frame(self.steps, name, len(self.steps) * self.step, kids, self.w, self.h)
 
     def save(self, path):
-        import json
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.steps, f, ensure_ascii=False)
-        with open(path + ".logos", "w", encoding="utf-8") as f:
-            json.dump(self.logos, f)
+        write_steps(path, self.steps)
+        write_steps(path + ".logos", self.logos)
 
 
 def frame(steps, name, x, children, w, h, fill=PAGE):

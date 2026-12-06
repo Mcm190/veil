@@ -5,10 +5,9 @@ Then: figcraft-cli run out.json --out ui-concept.figcraft
 Frame ids for the logo come from a dry run without them (a fresh document numbers layers in
 order); without ids the logo is left out. Home, Pre-join and the call live in screens.py.
 """
-import json
 import sys
 
-from kit import (ACCENT, DANGER, LINE, MUTED, PAGE, RAISED, SPEAK, SURFACE, TEXT, TILE,
+from kit import (write_steps, ACCENT, DANGER, LINE, MUTED, PAGE, RAISED, SPEAK, SURFACE, TEXT, TILE,
                  WARN, avatar, frame, icon, pill, rect, round_button, switch, text)
 from screens import BACK, LOGO_Y, PEOPLE, call_view, home, prejoin
 
@@ -146,5 +145,4 @@ for fid, (x, y) in zip(LOGO_IN, [(592, LOGO_Y), (592, 200)]):
         "path": LOGO, "parent": fid, "x": x, "y": y, "width": 96, "height": 96,
         "name": "Veil logo", "mode": "fit"}})
 
-with open(OUT, "w", encoding="utf-8") as f:
-    json.dump(steps, f, ensure_ascii=False, indent=1)
+write_steps(OUT, steps, indent=1)

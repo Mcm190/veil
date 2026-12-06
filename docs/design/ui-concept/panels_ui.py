@@ -6,10 +6,9 @@ Every panel shares the shell: 344 wide, 16 px from the edges, large title and cl
 its one action at the bottom in thumb reach. Security moves from a sheet into this shell, so
 everything about the call opens in the same place and never covers the people in it.
 """
-import json
 import sys
 
-from kit import (ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT, TILE, WARN,
+from kit import (write_steps, ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT, TILE, WARN,
                  avatar, field, frame, icon, pill, rect, round_button, switch, text)
 from screens import H, PEOPLE, W, call_view
 
@@ -180,5 +179,4 @@ for head, body in notes:
     y += 102
 frame(steps, "0 Notes", -STEP, kids, W, H)
 
-with open(OUT, "w", encoding="utf-8") as f:
-    json.dump(steps, f, ensure_ascii=False, indent=1)
+write_steps(OUT, steps, indent=1)

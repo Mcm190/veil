@@ -3,8 +3,11 @@
 Usage: python cal_concept.py <logo.png> <out.json>
 Every layer is absolutely placed inside its frame; colours are Veil's theme.rs palette.
 """
-import json
+import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "ui-concept"))
+from kit import write_steps  # noqa: E402 (shared with the ui-concept scripts)
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
 
@@ -239,5 +242,4 @@ for fid in FRAME_IDS:
         "name": "Veil logo", "mode": "fit"}})
     # Just above the logo slot, so a sheet's scrim stays on top of it.
     steps.append({"command": "node.reparent", "params": {"parent": fid, "index": len(home([]))}})
-with open(OUT, "w", encoding="utf-8") as f:
-    json.dump(steps, f, ensure_ascii=False, indent=1)
+write_steps(OUT, steps, indent=1)

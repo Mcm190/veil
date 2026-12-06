@@ -112,14 +112,17 @@ pub(super) fn controls(
                 form.saved = false;
                 form.check.clear();
             }
-            let removable = !edited && form.setup_id.is_some_and(|id| id != store.active_id());
+            let removable = !edited
+                && form
+                    .setup_id
+                    .is_some_and(|id| id != store.active_id() && id != DEFAULT_SETUP);
             let remove = ui
                 .add_enabled(
                     removable,
                     egui::Button::new("Remove setup").min_size(egui::vec2(112.0, 32.0)),
                 )
                 .on_disabled_hover_text(
-                    "Load an inactive setup with no unsaved edits to remove it.",
+                    "Load an inactive setup with no unsaved edits to remove it. Default always stays.",
                 );
             track_setup_help(&remove, help, show_tooltips);
             if remove.clicked() {

@@ -80,6 +80,13 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Whether any server, address or port field is filled in.
+    pub fn has_servers(&self) -> bool {
+        Field::ALL
+            .iter()
+            .any(|field| !self.field(*field).trim().is_empty())
+    }
+
     pub fn field_mut(&mut self, field: Field) -> &mut String {
         match field {
             Field::Rendezvous => &mut self.rendezvous,
@@ -167,6 +174,10 @@ impl std::fmt::Display for SaveError {
 
 pub const MAX_SETUP_NAME: usize = 40;
 pub const MAX_SETUPS: usize = 16;
+/// The setup every store starts with. It keeps blank servers and cannot be removed, so the
+/// defaults are always one load away (`screens/connection.rs` saves servers as a new setup).
+pub const DEFAULT_SETUP: u64 = 1;
+pub const DEFAULT_NAME: &str = "Default";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Setup {
@@ -267,8 +278,8 @@ impl Store {
             dir,
             saved: Settings::default(),
             setups: vec![Setup {
-                id: 1,
-                name: String::from("Default"),
+                id: DEFAULT_SETUP,
+                name: String::from(DEFAULT_NAME),
                 settings: Settings::default(),
             }],
             active_setup: 1,
@@ -295,6 +306,7 @@ impl Store {
                     ));
                 }
                 store.saved = settings;
+                store.restore_default();
             }
             Ok(None) => {}
             Err(why) => {
@@ -307,6 +319,55 @@ impl Store {
             }
         }
         store
+    }
+
+    /// Before Default was kept blank, servers could be saved into it, it could be renamed or
+    /// removed.
+    /// Such a Default becomes "Default (edited)", still active if it was, beside a blank one.
+    fn restore_default(&mut self) {
+        let edited = self.setups.iter().position(|s| s.id == DEFAULT_SETUP);
+        let kept =
+            |s: &Setup| !s.settings.has_servers() && s.name.eq_ignore_ascii_case(DEFAULT_NAME);
+        if edited.is_some_and(|i| kept(&self.setups[i])) || self.setups.len() >= MAX_SETUPS {
+            return; // lean: a full list keeps its edited Default until one is removed.
+        }
+        if let Some(index) = edited {
+            let name = (1..=MAX_SETUPS)
+                .map(|n| match n {
+                    1 => String::from("Default (edited)"),
+                    n => format!("Default (edited {n})"),
+                })
+                .find(|name| {
+                    !self
+                        .setups
+                        .iter()
+                        .any(|s| s.name.eq_ignore_ascii_case(name))
+                })
+                .unwrap_or_else(|| String::from("Default (edited)"));
+            let id = self.setups.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+            let setup = &mut self.setups[index];
+            setup.id = id;
+            setup.name = name;
+            if self.active_setup == DEFAULT_SETUP {
+                self.active_setup = id;
+            }
+        }
+        // A renamed setup may hold the name "Default" with another id.
+        if self
+            .setups
+            .iter()
+            .any(|s| s.name.eq_ignore_ascii_case(DEFAULT_NAME))
+        {
+            return;
+        }
+        self.setups.insert(
+            0,
+            Setup {
+                id: DEFAULT_SETUP,
+                name: String::from(DEFAULT_NAME),
+                settings: Settings::default(),
+            },
+        );
     }
 
     /// The settings a call starts from: the saved ones, then the environment.
@@ -399,6 +460,13 @@ impl Store {
         }
         let name = name.trim();
         validate_name(name).map_err(SaveError::Setup)?;
+        if id == Some(DEFAULT_SETUP)
+            && (settings.has_servers() || !name.eq_ignore_ascii_case(DEFAULT_NAME))
+        {
+            return Err(SaveError::Setup(String::from(
+                "Default keeps blank servers. Give these settings a new setup name, then save.",
+            )));
+        }
         if self
             .setups
             .iter()
@@ -457,6 +525,11 @@ impl Store {
 
     /// The active setup is never removed implicitly.
     pub fn remove_setup(&mut self, id: u64) -> Result<(), String> {
+        if id == DEFAULT_SETUP {
+            return Err(String::from(
+                "Default always stays, so the defaults are one load away.",
+            ));
+        }
         if id == self.active_setup {
             return Err(String::from(
                 "Switch to another setup before removing this one.",
@@ -543,15 +616,16 @@ mod tests {
         crate::json_file::write(&dir, FILE, &good()).unwrap();
         let mut store = Store::open(Some(dir.clone()));
         let original = store.saved.clone();
-        assert_eq!(store.active_name(), "Default");
-        assert_eq!(store.setups()[0].settings, original);
+        // Old settings with servers moved out of Default, which is blank again.
+        assert_eq!(store.active_name(), "Default (edited)");
+        assert_eq!(store.setups()[0].settings, Settings::default());
         let first = store.active_id();
         let mut work = good();
         work.port = "7711".into();
         store.save_setup(None, "Work VPS", work.clone()).unwrap();
         let work_id = store.active_id();
         let mut store = Store::open(Some(dir.clone()));
-        assert_eq!(store.setups().len(), 2);
+        assert_eq!(store.setups().len(), 3);
         assert_eq!(store.saved, work);
         assert_eq!(store.active_name(), "Work VPS");
         store.activate(first).unwrap();
@@ -576,7 +650,7 @@ mod tests {
     fn setup_validation_and_removal_preserve_the_active_setup() {
         let dir = temp_dir("setups-validation");
         let mut store = Store::open(Some(dir.clone()));
-        store.save(good()).unwrap();
+        store.save_setup(None, "Home", good()).unwrap();
         let first = store.active_id();
         let bytes = fs::read(dir.join(FILE)).unwrap();
         for name in ["", "default", "bad\nname"] {
@@ -590,10 +664,59 @@ mod tests {
         store.save_setup(None, "Gaming VPS", good()).unwrap();
         let active = store.active_id();
         store.remove_setup(first).unwrap();
+        assert!(store.remove_setup(DEFAULT_SETUP).is_err());
         let reloaded = Store::open(Some(dir.clone()));
-        assert_eq!(reloaded.setups().len(), 1);
+        assert_eq!(reloaded.setups().len(), 2);
         assert_eq!(reloaded.active_id(), active);
         assert_eq!(reloaded.active_name(), "Gaming VPS");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_keeps_blank_servers_and_its_name_and_always_stays() {
+        let mut store = Store::open(None);
+        assert_eq!(store.active_id(), DEFAULT_SETUP);
+        assert!(matches!(store.save(good()), Err(SaveError::Setup(_))));
+        assert!(matches!(
+            store.save_setup(Some(DEFAULT_SETUP), "Home", Settings::default()),
+            Err(SaveError::Setup(_))
+        ));
+        assert_eq!(store.saved, Settings::default());
+        // Switches still save to Default.
+        let switches = Settings {
+            hide_address: true,
+            ..Settings::default()
+        };
+        store.save(switches.clone()).unwrap();
+        assert_eq!(store.saved, switches);
+        store.save_setup(None, "Home", good()).unwrap();
+        assert!(store.remove_setup(DEFAULT_SETUP).is_err());
+    }
+
+    #[test]
+    fn a_removed_default_comes_back_blank_and_the_active_setup_is_kept() {
+        let dir = temp_dir("setups-default-back");
+        let work = good();
+        let file = SavedFile {
+            settings: work.clone(),
+            setups: vec![Setup {
+                id: 2,
+                name: "Work".into(),
+                settings: work.clone(),
+            }],
+            active_setup: Some(2),
+        };
+        crate::json_file::write(&dir, FILE, &file).unwrap();
+        let store = Store::open(Some(dir.clone()));
+        assert!(store.problem.is_none());
+        assert_eq!(store.active_name(), "Work");
+        assert_eq!(store.saved, work);
+        let default = &store.setups()[0];
+        assert_eq!(
+            (default.id, default.name.as_str()),
+            (DEFAULT_SETUP, DEFAULT_NAME)
+        );
+        assert_eq!(default.settings, Settings::default());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -615,6 +738,7 @@ mod tests {
     fn runtime_choice_and_setup_removal_keep_the_active_snapshot_consistent() {
         let dir = temp_dir("setups-runtime-choice");
         let mut store = Store::open(Some(dir.clone()));
+        store.save_setup(None, "Old", Settings::default()).unwrap();
         let first = store.active_id();
         store
             .save_setup(None, "Local", Settings::default())
@@ -791,7 +915,7 @@ mod tests {
         let dir = temp_dir("lasts");
         let mut store = Store::open(Some(dir.clone()));
         assert_eq!(store.saved, Settings::default());
-        store.save(good()).unwrap();
+        store.save_setup(None, "Servers", good()).unwrap();
         assert!(store.problem.is_none(), "{:?}", store.problem);
         let again = Store::open(Some(dir.clone()));
         assert_eq!(again.saved, store.saved);
@@ -818,7 +942,7 @@ mod tests {
     fn conflicting_privacy_choices_cannot_replace_saved_settings() {
         let dir = temp_dir("privacy-conflict");
         let mut store = Store::open(Some(dir.clone()));
-        store.save(good()).unwrap();
+        store.save_setup(None, "Servers", good()).unwrap();
         let baseline = store.saved.clone();
         let bytes = fs::read(dir.join(FILE)).unwrap();
         let mut draft = baseline.clone();
@@ -854,7 +978,7 @@ mod tests {
             "left in place"
         );
         let settings = good();
-        store.save(settings.clone()).unwrap();
+        store.save_setup(None, "Servers", settings.clone()).unwrap();
         assert_eq!(
             fs::read(dir.join(BACKUP)).unwrap(),
             b"{ not json",

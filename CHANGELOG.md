@@ -13,6 +13,12 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   on the rendezvous in the invite instead, and veil.log says so. With Hide my address on, the
   chosen rendezvous is kept, since the invite's would see your address, and veil.log says
   other guests cannot reach you.
+- **The Default connection setup stays blank.** Saving a server, address or port while
+  Default was loaded wrote it into Default, and Default could not be removed while active, so
+  there was no clean way back to the defaults. Now Default keeps blank fields and its name:
+  give the settings a new setup name to save them, and Default cannot be removed. On/off
+  choices still save to it. A Default that already holds servers, or was renamed, becomes
+  "Default (edited)" and stays active, beside a blank Default.
 - **Guests who reach the host over IPv6 can see each other.** Guests link to each other
   through the host's own rendezvous, which listened on IPv4 only. A guest who reached the
   host over IPv6 could reach the host but not the rendezvous, so other guests showed as

@@ -80,7 +80,7 @@ pub fn take_imports(app: &VeilApp, ctx: &egui::Context) {
             app.luts.set_notice(why);
             ctx.request_repaint();
         }
-        Some(Outcome::Cancelled) => {}
+        Some(Outcome::Cancelled | Outcome::SavePath(_)) => {}
         // Android reports back by polling, so look again shortly while a chooser is open.
         None if cfg!(target_os = "android") => {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

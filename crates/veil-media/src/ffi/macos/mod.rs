@@ -17,6 +17,6 @@ mod screen;
 mod system_sound;
 
 pub use camera::{AvCamera, CameraInfo, cameras};
-pub use pick::pick_file;
+pub use pick::{pick_file, save_file};
 pub use screen::{may_capture_screen, window_exists};
 pub use system_sound::{SckAudio, sck_audio_support};

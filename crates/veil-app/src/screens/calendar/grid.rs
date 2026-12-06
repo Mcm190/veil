@@ -1,0 +1,290 @@
+//! Day headers and the scrollable hour grid.
+
+use eframe::egui::{self, Align2, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use mailcraft_time::{Date, DateTime};
+
+use super::{DAY_MINUTES, T, blocks, dialogs::open_editor, mix, open_details, regular};
+use crate::app::VeilApp;
+use crate::calendar::{self, Shown};
+use crate::theme;
+
+const GUTTER_W: f32 = 62.0;
+const DAY_HEAD_H: f32 = 52.0;
+const ROW_H: f32 = 24.0;
+const MIN_BLOCK_H: f32 = 18.0;
+/// Most blocks laid out in one day column.
+const MAX_BLOCKS: usize = 200;
+
+pub(super) fn show(app: &mut VeilApp, ui: &mut Ui, days: &[Date], shown: &[Shown]) {
+    let columns = Columns::new(ui.max_rect(), days.len());
+    day_headers(ui, &columns, days);
+    hour_grid(app, ui, &columns, days, shown);
+}
+
+/// Where each day's column is: the time bar on the left, then the days in equal widths.
+struct Columns {
+    left: f32,
+    width: f32,
+    n: usize,
+}
+
+impl Columns {
+    fn new(area: Rect, n: usize) -> Self {
+        let left = area.min.x + GUTTER_W;
+        let width = ((area.max.x - left - 12.0) / n.max(1) as f32).max(20.0);
+        Self { left, width, n }
+    }
+    fn x(&self, i: usize) -> f32 {
+        self.left + i as f32 * self.width
+    }
+    fn right(&self) -> f32 {
+        self.x(self.n)
+    }
+}
+
+/// MailCraft's day headers: the weekday small, the day's number large, today in the accent with
+/// a bar along its top.
+fn day_headers(ui: &mut Ui, cols: &Columns, days: &[Date]) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), DAY_HEAD_H), Sense::hover());
+    let today = calendar::today();
+    for (i, day) in days.iter().enumerate() {
+        let cell = Rect::from_min_max(pos2(cols.x(i), r.min.y), pos2(cols.x(i + 1), r.max.y));
+        let painter = ui.painter().with_clip_rect(cell);
+        let is_today = *day == today;
+        if is_today {
+            painter.rect_filled(cell, 0.0, T.today);
+            painter.rect_filled(
+                Rect::from_min_max(cell.min, pos2(cell.max.x, cell.min.y + 3.0)),
+                0.0,
+                T.accent,
+            );
+        }
+        let name = if cell.width() >= 96.0 {
+            day.weekday().name()
+        } else {
+            day.weekday().short()
+        };
+        let ink = if is_today { T.accent_text } else { T.dim };
+        painter.text(
+            pos2(cell.min.x + 10.0, cell.min.y + 16.0),
+            Align2::LEFT_CENTER,
+            name,
+            if is_today {
+                theme::bold(11.5)
+            } else {
+                regular(11.5)
+            },
+            ink,
+        );
+        painter.text(
+            pos2(cell.min.x + 10.0, cell.min.y + 36.0),
+            Align2::LEFT_CENTER,
+            day.day.to_string(),
+            if is_today {
+                theme::bold(20.0)
+            } else {
+                regular(20.0)
+            },
+            if is_today { T.accent_text } else { T.text },
+        );
+        ui.painter()
+            .vline(cell.min.x, r.y_range(), Stroke::new(1.0, T.border));
+    }
+    ui.painter()
+        .vline(cols.right(), r.y_range(), Stroke::new(1.0, T.border));
+    ui.painter()
+        .hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, T.border));
+}
+
+/// An hour in the time bar, as MailCraft's: the hour in large figures, `AM`/`PM` or `00` small.
+fn paint_hour(painter: &Painter, at: egui::Pos2, hour: u8, twelve: bool) {
+    let (figures, small) = if twelve {
+        let hour12 = if hour.is_multiple_of(12) {
+            12
+        } else {
+            hour % 12
+        };
+        (hour12.to_string(), if hour < 12 { "AM" } else { "PM" })
+    } else {
+        (format!("{hour:02}"), "00")
+    };
+    let suffix = painter.text(
+        pos2(at.x, at.y + 1.0),
+        Align2::RIGHT_TOP,
+        small,
+        regular(9.0),
+        T.dim,
+    );
+    painter.text(
+        pos2(suffix.min.x - 2.0, at.y),
+        Align2::RIGHT_TOP,
+        figures,
+        regular(14.0),
+        T.dim,
+    );
+}
+
+fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], shown: &[Shown]) {
+    let settings = app.calendar.settings.clone();
+    let scale = i64::from(settings.time_scale.max(1));
+    let hour_h = ROW_H * 60.0 / scale as f32;
+    let height = hour_h * 24.0;
+    let now = calendar::local_now();
+    let today = now.date;
+    let (work_start, work_end) = (
+        i64::from(settings.work_start) * 60,
+        i64::from(settings.work_end) * 60,
+    );
+    let y_of = |top: f32, minute: i64| top + minute as f32 / 60.0 * hour_h;
+
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("calendar-hours")
+        .auto_shrink([false, false]);
+    if app.calendar_view.scrolled_for != Some(settings.time_scale) {
+        area = area.vertical_scroll_offset(((work_start - 60).max(0) as f32) / 60.0 * hour_h);
+        app.calendar_view.scrolled_for = Some(settings.time_scale);
+    }
+    let mut clicked_slot = None;
+    let mut clicked_event = None;
+    area.show(ui, |ui| {
+        let (rect, background) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let top = rect.min.y;
+        let painter = ui.painter().clone();
+        let seen = ui.clip_rect();
+
+        for (i, day) in days.iter().enumerate() {
+            let col = Rect::from_min_max(pos2(cols.x(i), top), pos2(cols.x(i + 1), rect.max.y));
+            let (lit, off) = if *day == today {
+                (T.today, mix(T.off_hours, T.today, 0.6))
+            } else {
+                (T.surface, T.off_hours)
+            };
+            painter.rect_filled(col, 0.0, off);
+            if settings.work_days.contains(&day.weekday()) && work_end > work_start {
+                let hours = Rect::from_min_max(
+                    pos2(col.min.x, y_of(top, work_start)),
+                    pos2(col.max.x, y_of(top, work_end)),
+                );
+                painter.rect_filled(hours, 0.0, lit);
+            }
+        }
+        let rows = DAY_MINUTES / scale;
+        for row in 0..=rows {
+            let minute = row * scale;
+            let y = y_of(top, minute);
+            if y < seen.min.y - hour_h || y > seen.max.y + hour_h {
+                continue;
+            }
+            if minute % 60 != 0 {
+                painter.hline(
+                    egui::Rangef::new(cols.left, cols.right()),
+                    y,
+                    Stroke::new(1.0, T.faint),
+                );
+                continue;
+            }
+            painter.hline(
+                egui::Rangef::new(cols.left - 6.0, cols.right()),
+                y,
+                Stroke::new(1.0, T.border),
+            );
+            if let Ok(hour) = u8::try_from(minute / 60)
+                && hour < 24
+            {
+                paint_hour(
+                    &painter,
+                    pos2(cols.left - 8.0, y + 2.0),
+                    hour,
+                    settings.twelve_hour,
+                );
+            }
+        }
+        if scale >= 60 {
+            for hour in 0..24 {
+                let y = y_of(top, hour * 60 + 30);
+                painter.hline(
+                    egui::Rangef::new(cols.left, cols.right()),
+                    y,
+                    Stroke::new(1.0, T.faint),
+                );
+            }
+        }
+        for i in 0..=cols.n {
+            painter.vline(cols.x(i), rect.y_range(), Stroke::new(1.0, T.border));
+        }
+
+        // The meetings, side by side where they overlap.
+        for (i, day) in days.iter().enumerate() {
+            let mut blocks: Vec<(&Shown, (i64, i64))> = shown
+                .iter()
+                .filter_map(|s| blocks::span_on(s, *day).map(|span| (s, span)))
+                .take(MAX_BLOCKS)
+                .collect();
+            blocks.sort_by_key(|(_, span)| *span);
+            let spans: Vec<(i64, i64)> = blocks.iter().map(|(_, span)| *span).collect();
+            let packed = blocks::pack_columns(&spans);
+            for ((item, (start, end)), &(column, columns)) in blocks.iter().zip(&packed) {
+                let lane = (cols.width - 6.0) / columns as f32;
+                let x = cols.x(i) + 2.0 + column as f32 * lane;
+                let y0 = y_of(top, *start) + 1.0;
+                // A short meeting grows to be readable, but never under the next block it
+                // shares width with.
+                let next_top = blocks::next_start(&spans, &packed, (*end, column, columns))
+                    .map_or(f32::INFINITY, |later| y_of(top, later) - 1.0);
+                let y1 = (y_of(top, *end) - 1.0).max((y0 + MIN_BLOCK_H).min(next_top));
+                let block = Rect::from_min_max(pos2(x, y0), pos2(x + lane - 2.0, y1));
+                let resp = ui.interact(
+                    block,
+                    ui.scope_id()
+                        .with(("calendar-block", item.event.id, item.at.day, *day)),
+                    Sense::click(),
+                );
+                let past = item.at.end <= now;
+                blocks::paint_block(
+                    &painter,
+                    block,
+                    item,
+                    settings.twelve_hour,
+                    resp.hovered(),
+                    past,
+                );
+                let resp = resp.on_hover_ui(|ui| blocks::tooltip(ui, item, settings.twelve_hour));
+                if resp.clicked() {
+                    clicked_event = Some((item.event.id, item.at.day));
+                }
+            }
+        }
+
+        // The time now: a line across today and its mark in the time bar.
+        if let Some(i) = days.iter().position(|d| *d == today) {
+            let y = y_of(top, i64::from(now.minutes_of_day()));
+            painter.hline(
+                egui::Rangef::new(cols.x(i), cols.x(i + 1)),
+                y,
+                Stroke::new(2.0, T.accent),
+            );
+            painter.circle_filled(pos2(cols.x(i), y), 4.0, T.accent);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(30));
+        }
+
+        // A click in an empty part of a day opens a new meeting at that time.
+        if background.clicked()
+            && let Some(pos) = background.interact_pointer_pos()
+            && pos.x >= cols.left
+        {
+            let i = ((pos.x - cols.left) / cols.width).floor() as usize;
+            if let Some(day) = days.get(i) {
+                let minute = (((pos.y - top) / hour_h * 60.0) as i64).clamp(0, DAY_MINUTES - 1);
+                let snapped = minute - minute.rem_euclid(scale.min(30));
+                clicked_slot = Some(DateTime::at_midnight(*day).add_minutes(snapped));
+            }
+        }
+    });
+    if let Some((id, day)) = clicked_event {
+        open_details(app, id, day);
+    } else if let Some(start) = clicked_slot {
+        open_editor(app, start);
+    }
+}

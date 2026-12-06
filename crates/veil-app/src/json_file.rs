@@ -7,14 +7,13 @@
 //! Invariants:
 //! - Reading stops after `max` bytes; a larger file is an error, not read whole.
 //! - A missing file is `Ok(None)`, not an error.
-//! - Writes go to a staging file only that write opened (`create_new`, named for the process
-//!   and the write), are flushed to disk and renamed over `name`. Two writers, even in two Veil
-//!   processes, never share a staging file, so `name` only ever names a complete file.
+//! - Writes are flushed to a staging file and renamed over `name`. Each process reuses its
+//!   own staging name for a destination and serializes writes within the process.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,29 +46,40 @@ pub fn write<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), Stri
 /// Writes `bytes` to `dir/name` the same safe way, creating `dir` if needed. Also used for
 /// imported LUTs (`luts.rs`).
 pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    static WRITES: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let (temp, mut file) = loop {
-        let n = WRITES.fetch_add(1, Ordering::Relaxed);
-        let temp = dir.join(format!("{name}.{}-{n}.new", std::process::id()));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-        {
-            Ok(file) => break (temp, file),
-            // Left by an earlier run with the same process id: take the next number.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.to_string()),
-        }
-    };
+    write_path(&dir.join(name), bytes)
+}
+
+/// Writes to an explicit path whose parent already exists, such as a chosen export path.
+pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| String::from("No file name was selected."))?
+        .to_os_string();
+    name.push(format!(".{}.new", std::process::id()));
+    let temp = path.with_file_name(name);
+    // A process that previously owned this PID may have crashed during a write.
+    match fs::remove_file(&temp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
     let written = file
         .write_all(bytes)
         // On disk before the rename, so a crash never leaves the name on an empty file.
         .and_then(|()| file.sync_all())
         .and_then(|()| {
             drop(file);
-            fs::rename(&temp, dir.join(name))
+            fs::rename(&temp, path)
         });
     if let Err(e) = written {
         let _ = fs::remove_file(&temp);
@@ -87,6 +97,12 @@ mod tests {
     fn writers_at_once_never_publish_a_partial_file() {
         let dir = std::env::temp_dir().join(format!("veil-json-file-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join(format!("x.json.{}.new", std::process::id())),
+            b"partial",
+        )
+        .unwrap();
         let writers: Vec<_> = (0..8u8)
             .map(|n| {
                 let dir = dir.clone();
@@ -108,6 +124,20 @@ mod tests {
         );
         let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "no staging files are left");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_confirmed_export_replaces_only_the_selected_path() {
+        let dir = std::env::temp_dir().join(format!("veil-export-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Review.ics");
+        fs::write(&path, b"old").unwrap();
+        fs::write(dir.join("Other.ics"), b"other").unwrap();
+        write_path(&path, b"new").unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"new");
+        assert_eq!(fs::read(dir.join("Other.ics")).unwrap(), b"other");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }

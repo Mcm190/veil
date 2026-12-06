@@ -1,0 +1,195 @@
+//! Place and paint meeting blocks, including overlapping meetings.
+
+use eframe::egui::{Color32, CornerRadius, Painter, Rect, RichText, Ui, pos2};
+use mailcraft_model::Event;
+use mailcraft_time::{Date, DateTime};
+
+use super::{DAY_MINUTES, T, THEIRS, clipped, mix, regular};
+use crate::calendar::{self, Shown};
+use crate::theme::{self, MUTED};
+
+const EDGE_W: f32 = 5.0;
+
+/// MailCraft's side-by-side columns for blocks that overlap: `spans` are `(start, end)` in
+/// minutes, sorted by start; each block gets its column and the number of columns in its
+/// cluster.
+pub(super) fn pack_columns(spans: &[(i64, i64)]) -> Vec<(usize, usize)> {
+    let mut out = vec![(0usize, 1usize); spans.len()];
+    let mut ends: Vec<i64> = Vec::new();
+    let (mut cluster, mut cluster_end) = (0usize, i64::MIN);
+    let close = |out: &mut Vec<(usize, usize)>, range: std::ops::Range<usize>, columns: usize| {
+        for slot in out.iter_mut().take(range.end).skip(range.start) {
+            slot.1 = columns.max(1);
+        }
+    };
+    for (i, &(start, end)) in spans.iter().enumerate() {
+        let end = end.max(start.saturating_add(1));
+        if i > cluster && start >= cluster_end {
+            close(&mut out, cluster..i, ends.len());
+            ends.clear();
+            cluster = i;
+            cluster_end = i64::MIN;
+        }
+        let column = match ends.iter().position(|e| *e <= start) {
+            Some(c) => c,
+            None => {
+                ends.push(end);
+                ends.len() - 1
+            }
+        };
+        if let Some(e) = ends.get_mut(column) {
+            *e = end;
+        }
+        if let Some(slot) = out.get_mut(i) {
+            slot.0 = column;
+        }
+        cluster_end = cluster_end.max(end);
+    }
+    close(&mut out, cluster..spans.len(), ends.len());
+    out
+}
+
+/// The minutes of `day` that an occurrence covers, clipped to the day.
+pub(super) fn span_on(shown: &Shown, day: Date) -> Option<(i64, i64)> {
+    let midnight = DateTime::at_midnight(day);
+    let start = midnight.minutes_until(shown.at.start).max(0);
+    let end = midnight
+        .minutes_until(shown.at.end)
+        .min(DAY_MINUTES)
+        .max(start);
+    let touches =
+        shown.at.start.date <= day && (shown.at.end > midnight || shown.at.start == midnight);
+    (touches && start < DAY_MINUTES).then_some((start, end))
+}
+
+pub(super) fn colour_of(event: &Event) -> Color32 {
+    if calendar::hosting(event) {
+        T.accent
+    } else {
+        THEIRS
+    }
+}
+
+/// The earliest start, at or after `end`, of a block whose share of the column's width
+/// overlaps the share of the block in `column` of `columns`.
+pub(super) fn next_start(
+    spans: &[(i64, i64)],
+    packed: &[(usize, usize)],
+    (end, column, columns): (i64, usize, usize),
+) -> Option<i64> {
+    // Shares as fractions of the width, compared without rounding: a/b < c/d is a*d < c*b.
+    let overlaps =
+        |(c, n): (usize, usize)| c * columns < (column + 1) * n && column * n < (c + 1) * columns;
+    spans
+        .iter()
+        .zip(packed)
+        .filter(|((later, _), place)| *later >= end && overlaps(**place))
+        .map(|((later, _), _)| *later)
+        .min()
+}
+
+/// MailCraft's block: a soft fill of the meeting's colour, a stronger edge down its left, the
+/// title in bold and the times under it when there is room. A meeting that is over is dimmer.
+pub(super) fn paint_block(
+    painter: &Painter,
+    rect: Rect,
+    item: &Shown,
+    twelve: bool,
+    hovered: bool,
+    past: bool,
+) {
+    let colour = colour_of(&item.event);
+    let strength = if hovered { 0.42 } else { 0.32 } * if past { 0.55 } else { 1.0 };
+    painter.rect_filled(rect, 3.0, mix(T.surface, colour, strength));
+    let edge = Rect::from_min_max(
+        rect.min,
+        pos2(rect.min.x + EDGE_W.min(rect.width()), rect.max.y),
+    );
+    painter.rect_filled(
+        edge,
+        CornerRadius {
+            nw: 3,
+            sw: 3,
+            ne: 0,
+            se: 0,
+        },
+        if past {
+            mix(T.surface, colour, 0.5)
+        } else {
+            colour
+        },
+    );
+    if rect.width() < 22.0 {
+        return;
+    }
+    let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    let (left, width) = (rect.min.x + EDGE_W + 5.0, rect.width() - EDGE_W - 9.0);
+    let ink = if past { T.dim } else { T.text };
+    let times = format!(
+        "{} – {}",
+        item.at.start.time_short(twelve),
+        item.at.end.time_short(twelve)
+    );
+    if rect.height() < 32.0 {
+        clipped(
+            &painter,
+            pos2(left, rect.center().y),
+            width,
+            &item.event.title,
+            theme::bold(11.5),
+            ink,
+        );
+        return;
+    }
+    clipped(
+        &painter,
+        pos2(left, rect.min.y + 11.0),
+        width,
+        &item.event.title,
+        theme::bold(11.5),
+        ink,
+    );
+    clipped(
+        &painter,
+        pos2(left, rect.min.y + 26.0),
+        width,
+        &times,
+        regular(10.5),
+        T.dim,
+    );
+    let host = item
+        .event
+        .organizer
+        .as_ref()
+        .map(|a| a.name.as_str())
+        .unwrap_or("");
+    if rect.height() >= 46.0 && !host.is_empty() {
+        clipped(
+            &painter,
+            pos2(left, rect.min.y + 40.0),
+            width,
+            host,
+            regular(10.5),
+            T.dim,
+        );
+    }
+}
+
+pub(super) fn tooltip(ui: &mut Ui, item: &Shown, twelve: bool) {
+    ui.label(RichText::new(&item.event.title).font(theme::bold(13.0)));
+    ui.label(format!(
+        "{}, {} – {}",
+        item.at.start.date.long(),
+        item.at.start.time_short(twelve),
+        item.at.end.time_short(twelve)
+    ));
+    if let Some(host) = &item.event.organizer
+        && !host.name.is_empty()
+    {
+        ui.label(RichText::new(format!("Host: {}", host.name)).color(MUTED));
+    }
+    let people = calendar::people(&item.event);
+    if !people.is_empty() {
+        ui.label(RichText::new(format!("With: {}", people.join(", "))).color(MUTED));
+    }
+}

@@ -3,7 +3,7 @@
 //! Purpose: [`start`] opens the system's own file chooser: the Windows file dialog, the macOS
 //! open panel, the desktop portal on Linux, or the Storage Access Framework picker on Android.
 //! The interface calls [`poll`] each frame until it returns the [`Outcome`]. Used to import a
-//! LUT (FX-01) and a calendar file (CAL-01).
+//! LUT (FX-01) and to import and export calendar files (CAL-01).
 //!
 //! Invariants:
 //! - At most one chooser is open; [`start`] returns false while one is.
@@ -14,7 +14,7 @@
 //! - Paths and file contents are never logged.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// A chosen file: its name without the folder, and its first `max` + 1 bytes.
@@ -28,6 +28,8 @@ pub struct Picked {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Picked(Picked),
+    /// A path confirmed in the system's save dialog. The caller writes the file.
+    SavePath(PathBuf),
     Cancelled,
     /// The chooser or the read failed. The text is plain enough to show.
     Failed(String),
@@ -93,15 +95,35 @@ pub fn start(
     pattern: &'static str,
     max: usize,
 ) -> bool {
-    {
-        let mut s = state();
-        if s.open.is_some() {
-            return false;
-        }
-        s.open = Some(owner);
-        s.done.retain(|(o, _)| *o != owner);
+    if !begin(owner) {
+        return false;
     }
     open(title, kind, pattern, max);
+    true
+}
+
+/// Opens the system save dialog for `owner`. The suggested name includes the extension.
+pub fn start_save(
+    owner: Owner,
+    title: &'static str,
+    kind: &'static str,
+    pattern: &'static str,
+    suggested: String,
+) -> bool {
+    if !begin(owner) {
+        return false;
+    }
+    save(title, kind, pattern, suggested);
+    true
+}
+
+fn begin(owner: Owner) -> bool {
+    let mut s = state();
+    if s.open.is_some() {
+        return false;
+    }
+    s.open = Some(owner);
+    s.done.retain(|(o, _)| *o != owner);
     true
 }
 
@@ -132,6 +154,16 @@ fn open(title: &'static str, kind: &'static str, pattern: &'static str, max: usi
     );
 }
 
+#[cfg(windows)]
+fn save(title: &'static str, kind: &'static str, pattern: &'static str, suggested: String) {
+    spawn(
+        move || match crate::ffi::windows::save_file(title, kind, pattern, &suggested) {
+            Ok(path) => save_path(path),
+            Err(_) => Outcome::Failed(String::from("The save dialog could not open.")),
+        },
+    );
+}
+
 #[cfg(target_os = "macos")]
 fn open(title: &'static str, _kind: &'static str, _pattern: &'static str, max: usize) {
     crate::ffi::macos::pick_file(title, move |path| {
@@ -140,14 +172,43 @@ fn open(title: &'static str, _kind: &'static str, _pattern: &'static str, max: u
     });
 }
 
+#[cfg(target_os = "macos")]
+fn save(title: &'static str, _kind: &'static str, _pattern: &'static str, suggested: String) {
+    crate::ffi::macos::save_file(title, suggested, |path| finish(save_path(path)));
+}
+
 #[cfg(target_os = "linux")]
 fn open(title: &'static str, kind: &'static str, pattern: &'static str, max: usize) {
-    spawn(move || match portal(title, kind, pattern) {
+    spawn(move || match portal(title, kind, pattern, None) {
         Ok(path) => from_path(path, max),
         Err(()) => Outcome::Failed(String::from(
             "The file chooser could not open. Is xdg-desktop-portal installed?",
         )),
     });
+}
+
+#[cfg(target_os = "linux")]
+fn save(title: &'static str, kind: &'static str, pattern: &'static str, suggested: String) {
+    spawn(
+        move || match portal(title, kind, pattern, Some(&suggested)) {
+            Ok(path) => save_path(path),
+            Err(()) => Outcome::Failed(String::from(
+                "The save dialog could not open. Is xdg-desktop-portal installed?",
+            )),
+        },
+    );
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn save_path(path: Option<PathBuf>) -> Outcome {
+    path.map_or(Outcome::Cancelled, Outcome::SavePath)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn save(_title: &'static str, _kind: &'static str, _pattern: &'static str, _suggested: String) {
+    finish(Outcome::Failed(String::from(
+        "Saving a file is not available here.",
+    )));
 }
 
 #[cfg(target_os = "android")]
@@ -185,21 +246,42 @@ fn spawn(work: impl FnOnce() -> Outcome + Send + 'static) {
 
 /// The desktop portal's file chooser. `Ok(None)` when cancelled.
 #[cfg(target_os = "linux")]
-fn portal(title: &str, kind: &str, pattern: &str) -> Result<Option<std::path::PathBuf>, ()> {
+fn portal(
+    title: &str,
+    kind: &str,
+    pattern: &str,
+    suggested: Option<&str>,
+) -> Result<Option<PathBuf>, ()> {
     use ashpd::desktop::ResponseError;
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
     pollster::block_on(async {
-        let request = SelectedFiles::open_file()
-            .title(title)
-            .accept_label("Import")
-            .modal(true)
-            .multiple(false)
-            .filter(FileFilter::new(kind).glob(pattern))
-            .send()
-            .await
-            .map_err(|_| ())?;
+        let filter = FileFilter::new(kind).glob(pattern);
+        let request = if let Some(suggested) = suggested {
+            SelectedFiles::save_file()
+                .title(title)
+                .modal(true)
+                .current_name(suggested)
+                .filter(filter)
+                .send()
+                .await
+        } else {
+            SelectedFiles::open_file()
+                .title(title)
+                .accept_label("Import")
+                .modal(true)
+                .multiple(false)
+                .filter(filter)
+                .send()
+                .await
+        }
+        .map_err(|_| ())?;
         match request.response() {
-            Ok(files) => Ok(files.uris().first().and_then(|u| file_path(u.as_str()))),
+            Ok(files) => files
+                .uris()
+                .first()
+                .and_then(|uri| file_path(uri.as_str()))
+                .map(Some)
+                .ok_or(()),
             Err(ashpd::Error::Response(ResponseError::Cancelled)) => Ok(None),
             Err(_) => Err(()),
         }

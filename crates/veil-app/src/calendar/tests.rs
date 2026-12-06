@@ -1,0 +1,411 @@
+use super::*;
+
+fn at(y: i32, m: u8, d: u8, h: u8, min: u8) -> DateTime {
+    DateTime::new(Date::new(y, m, d).unwrap(), h, min, 0).unwrap()
+}
+
+fn draft(title: &str, start: DateTime) -> Draft {
+    Draft {
+        title: title.into(),
+        start,
+        minutes: 30,
+        people: vec!["Ada".into(), "Grace".into()],
+        notes: "Agenda".into(),
+        reminder: Some(15),
+    }
+}
+
+#[test]
+fn a_meeting_is_kept_and_listed_in_its_week() {
+    let mut store = Store::open(None);
+    let id = store
+        .put(None, &draft("Standup", at(2026, 12, 7, 9, 0)), "Max")
+        .unwrap();
+    let week = store.between(
+        Date::new(2026, 12, 7).unwrap(),
+        Date::new(2026, 12, 13).unwrap(),
+    );
+    assert_eq!(week.len(), 1);
+    assert_eq!(week[0].event.id, id);
+    assert_eq!(week[0].at.end, at(2026, 12, 7, 9, 30));
+    assert!(hosting(store.get(id).unwrap()));
+    assert_eq!(people(store.get(id).unwrap()), ["Ada", "Grace"]);
+    assert_eq!(
+        store.get(id).unwrap().organizer.as_ref().unwrap().name,
+        "Max"
+    );
+}
+
+#[test]
+fn a_draft_without_a_title_or_length_is_refused() {
+    let mut store = Store::open(None);
+    let mut bad = draft("  ", at(2026, 12, 7, 9, 0));
+    assert!(store.put(None, &bad, "Max").is_err());
+    bad.title = "x".into();
+    bad.minutes = 0;
+    assert!(store.put(None, &bad, "Max").is_err());
+    assert_eq!(store.len(), 0);
+}
+
+#[test]
+fn the_reminder_shows_from_its_time_until_shortly_after_the_start() {
+    let mut store = Store::open(None);
+    let id = store
+        .put(None, &draft("Review", at(2026, 12, 7, 10, 0)), "Max")
+        .unwrap();
+    assert!(store.due(at(2026, 12, 7, 9, 44)).is_empty());
+    let due = store.due(at(2026, 12, 7, 9, 45));
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].id, due[0].minutes, due[0].hosting), (id, 15, true));
+    assert_eq!(store.due(at(2026, 12, 7, 10, 10)).len(), 1);
+    assert!(store.due(at(2026, 12, 7, 10, 11)).is_empty());
+    store.dismiss(id, Date::new(2026, 12, 7).unwrap());
+    assert!(store.due(at(2026, 12, 7, 9, 50)).is_empty());
+}
+
+#[test]
+fn reminders_change_within_a_cached_minute_and_after_an_edit() {
+    let mut store = Store::open(None);
+    let start = DateTime {
+        second: 30,
+        ..at(2026, 12, 7, 10, 0)
+    };
+    let meeting = Draft {
+        reminder: Some(0),
+        ..draft("Standup", start)
+    };
+    let id = store.put(None, &meeting, "Max").unwrap();
+    let before = at(2026, 12, 7, 9, 59);
+    assert!(store.due(before).is_empty());
+    let due = DateTime {
+        second: 31,
+        ..before
+    };
+    assert_eq!(store.due(due)[0].title, "Standup");
+
+    let updated = Draft {
+        title: "Renamed".into(),
+        ..meeting
+    };
+    store.put(Some(id), &updated, "Max").unwrap();
+    assert_eq!(store.due(due)[0].title, "Renamed");
+    store.dismiss(id, start.date);
+    assert!(store.due(due).is_empty());
+}
+
+#[test]
+fn an_exported_meeting_comes_back_as_someone_elses_without_any_invite() {
+    let mut host = Store::open(None);
+    let id = host
+        .put(None, &draft("Planning", at(2026, 12, 8, 14, 30)), "Max")
+        .unwrap();
+    let ics = host.export(id).unwrap();
+    assert!(ics.contains("BEGIN:VEVENT") && ics.contains("SUMMARY:Planning"));
+    assert!(
+        !ics.contains("veil:"),
+        "an exported meeting carries no invite link"
+    );
+
+    let mut guest = Store::open(None);
+    let report = guest.import(ics.as_bytes()).unwrap();
+    assert_eq!((report.added, report.updated), (1, 0));
+    let theirs = guest.between(
+        Date::new(2026, 12, 8).unwrap(),
+        Date::new(2026, 12, 8).unwrap(),
+    );
+    assert_eq!(theirs.len(), 1);
+    let event = &theirs[0].event;
+    assert!(!hosting(event));
+    assert_eq!(event.title, "Planning");
+    assert_eq!(event.start, at(2026, 12, 8, 14, 30));
+    assert_eq!(event.uid, host.get(id).unwrap().uid);
+
+    // Sent again (the host moved it): updated, not doubled.
+    let report = guest.import(ics.as_bytes()).unwrap();
+    assert_eq!((report.added, report.updated), (0, 1));
+    assert_eq!(guest.len(), 1);
+
+    // The host's own copy is never replaced by an import.
+    let report = host.import(ics.as_bytes()).unwrap();
+    assert_eq!((report.added, report.skipped), (0, 1));
+}
+
+#[test]
+fn hostile_files_are_refused_or_cut_to_size() {
+    let mut store = Store::open(None);
+    assert!(store.import(&vec![b'A'; MAX_ICS + 1]).is_err());
+    assert!(store.import(&[0xFF, 0xFE, 0x00]).is_err());
+    assert!(store.import(b"not a calendar").is_err());
+    let long = "x".repeat(10_000);
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{long}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    if let Ok(report) = store.import(ics.as_bytes()) {
+        assert_eq!(report.added, 1);
+        let event = &store.between(
+            Date::new(2026, 12, 7).unwrap(),
+            Date::new(2026, 12, 7).unwrap(),
+        )[0]
+        .event;
+        assert!(event.title.chars().count() <= MAX_TITLE);
+    }
+    // Arbitrary bytes never panic.
+    let mut seed = 0x9E37_79B9_u32;
+    for _ in 0..200 {
+        let bytes: Vec<u8> = (0..512)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let pool = b"BEGIN:VEVENT\r\nDTSTART:2026120T;=:\\,\n ";
+                pool[seed as usize % pool.len()]
+            })
+            .collect();
+        let _ = store.import(&bytes);
+    }
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("veil-cal-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn invite_links_never_stay_in_notes() {
+    let mut store = Store::open(None);
+    let mut plan = draft("Sync", at(2026, 12, 9, 16, 0));
+    plan.notes = "Agenda https://example.org/doc\nJoin: veil:~AbC123 or (VEIL://join/x) ok".into();
+    let id = store.put(None, &plan, "Max").unwrap();
+    let notes = &store.get(id).unwrap().description;
+    assert!(!notes.to_lowercase().contains("veil:"), "{notes}");
+    assert!(
+        notes.contains("https://example.org/doc"),
+        "other links stay"
+    );
+    assert_eq!(notes.matches(INVITE_REMOVED).count(), 2);
+    assert!(
+        !store
+            .invitation(id, plan.start.date)
+            .unwrap()
+            .contains("veil:~")
+    );
+    // A word that only ends in "veil:" is not a link.
+    assert_eq!(without_invites("unveil: the plan"), "unveil: the plan");
+
+    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:x\r\nDESCRIPTION:Use veil:~secret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import(ics.as_bytes()).unwrap();
+    let day = Date::new(2026, 12, 7).unwrap();
+    let imported = &store.between(day, day)[0].event;
+    assert!(!imported.description.contains("veil:"));
+}
+
+#[test]
+fn a_long_uid_is_skipped_not_cut_and_a_repeat_still_updates() {
+    let mut store = Store::open(None);
+    let event = |uid: &str, title: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n"
+        )
+    };
+    let long = "u".repeat(MAX_UID);
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\n{}{}{}END:VCALENDAR\r\n",
+        event(&format!("{long}a"), "One"),
+        event(&format!("{long}b"), "Two"),
+        event(&long, "Three"),
+    );
+    let report = store.import(ics.as_bytes()).unwrap();
+    assert_eq!((report.added, report.skipped), (1, 2));
+    assert!(!report.notes.is_empty(), "says why");
+    let again = format!(
+        "BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n",
+        event(&long, "Moved")
+    );
+    let report = store.import(again.as_bytes()).unwrap();
+    assert_eq!((report.added, report.updated), (0, 1));
+    assert_eq!(store.len(), 1);
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_is_not_kept() {
+    // A file where the folder should be: every save fails.
+    let dir = temp_dir("unsaved");
+    let blocker = dir.join("not-a-folder");
+    std::fs::write(&blocker, b"x").unwrap();
+    let mut store = Store::open(None);
+    store.dir = Some(blocker);
+    assert!(
+        store
+            .put(None, &draft("Lost", at(2026, 12, 7, 9, 0)), "Max")
+            .is_err()
+    );
+    assert_eq!(store.len(), 0);
+    let mut settings = store.settings.clone();
+    settings.twelve_hour = true;
+    assert!(store.set_settings(settings).is_err());
+    assert!(!store.settings.twelve_hour);
+    // An in-memory store holds one, then fails to delete it once saving breaks.
+    store.dir = None;
+    let id = store
+        .put(None, &draft("Kept", at(2026, 12, 7, 9, 0)), "Max")
+        .unwrap();
+    store.dir = Some(dir.join("not-a-folder"));
+    assert!(store.remove(id).is_err());
+    assert!(store.get(id).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_calendar_too_large_to_load_again_is_not_saved() {
+    let dir = temp_dir("full");
+    let mut store = Store::open(Some(dir.clone()));
+    let notes = "n".repeat(MAX_NOTES);
+    store.events = (1..=1100)
+        .map(|id| Event {
+            id,
+            description: notes.clone(),
+            ..Event::default()
+        })
+        .collect();
+    let refused = store.put(None, &draft("One more", at(2026, 12, 7, 9, 0)), "Max");
+    assert!(refused.unwrap_err().contains("full"));
+    assert_eq!(store.len(), 1100);
+    assert!(!dir.join(FILE).exists(), "nothing written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_unreadable_file_is_set_aside_beside_earlier_copies() {
+    let dir = temp_dir("bad");
+    std::fs::write(dir.join(FILE), b"{ not json").unwrap();
+    std::fs::write(dir.join(format!("{FILE}.bad")), b"older").unwrap();
+    let mut store = Store::open(Some(dir.clone()));
+    assert!(
+        store
+            .problem
+            .as_deref()
+            .unwrap_or_default()
+            .contains(".bad-2")
+    );
+    assert_eq!(
+        std::fs::read(dir.join(format!("{FILE}.bad"))).unwrap(),
+        b"older"
+    );
+    assert_eq!(
+        std::fs::read(dir.join(format!("{FILE}.bad-2"))).unwrap(),
+        b"{ not json"
+    );
+    assert!(
+        store
+            .put(None, &draft("New", at(2026, 12, 7, 9, 0)), "Max")
+            .is_ok()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nothing_is_saved_over_a_file_that_could_not_be_set_aside() {
+    let mut store = Store::open(None);
+    store.blocked = Some(String::from("blocked"));
+    assert!(
+        store
+            .put(None, &draft("x", at(2026, 12, 7, 9, 0)), "Max")
+            .is_err()
+    );
+    assert_eq!(store.len(), 0);
+}
+
+#[test]
+fn a_deleted_meetings_dismissals_do_not_pass_to_the_next() {
+    let mut store = Store::open(None);
+    let start = at(2026, 12, 7, 10, 0);
+    let id = store.put(None, &draft("First", start), "Max").unwrap();
+    store.dismiss(id, start.date);
+    store.remove(id).unwrap();
+    let again = store.put(None, &draft("Second", start), "Max").unwrap();
+    assert_eq!(again, id, "the id is given again");
+    assert_eq!(store.due(at(2026, 12, 7, 9, 50)).len(), 1);
+}
+
+#[test]
+fn a_reminder_days_ahead_comes_due() {
+    let mut store = Store::open(None);
+    let mut plan = draft("Offsite", at(2026, 12, 10, 9, 0));
+    plan.reminder = None;
+    let id = store.put(None, &plan, "Max").unwrap();
+    store.events[0].reminder_minutes = Some(3 * 24 * 60);
+    let due = store.due(at(2026, 12, 7, 9, 0));
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].id, due[0].minutes), (id, 3 * 24 * 60));
+}
+
+#[test]
+fn the_invitation_gives_the_occurrence_chosen() {
+    let mut store = Store::open(None);
+    let id = store
+        .put(None, &draft("Weekly", at(2026, 12, 7, 9, 0)), "Max")
+        .unwrap();
+    let text = store
+        .invitation(id, Date::new(2026, 12, 14).unwrap())
+        .unwrap();
+    assert!(text.contains("December 14, 2026, 09:00 – 09:30"), "{text}");
+}
+
+#[test]
+fn settings_out_of_range_are_put_back_in_range() {
+    let settings = Settings {
+        work_start: 30,
+        work_end: 2,
+        time_scale: 7,
+        work_days: vec![Weekday::Mon, Weekday::Mon],
+        default_reminder: Some(999),
+        ..Settings::default()
+    }
+    .cleaned();
+    assert_eq!((settings.work_start, settings.work_end), (23, 24));
+    assert_eq!(settings.time_scale, 30);
+    assert_eq!(settings.work_days, [Weekday::Mon]);
+    assert_eq!(settings.default_reminder, None);
+}
+
+#[test]
+fn people_are_split_trimmed_and_not_repeated() {
+    assert_eq!(
+        parse_people(" Ada, grace;\nAda ,, Grace\u{7}"),
+        ["Ada", "grace"]
+    );
+}
+
+#[test]
+fn the_invitation_names_the_zone_and_how_to_join() {
+    let mut store = Store::open(None);
+    let id = store
+        .put(None, &draft("Sync", at(2026, 12, 9, 16, 0)), "Max")
+        .unwrap();
+    let text = store
+        .invitation(id, Date::new(2026, 12, 9).unwrap())
+        .unwrap();
+    assert!(text.starts_with("Sync\nWednesday, December 9, 2026, 16:00 – 16:30 ("));
+    assert!(text.lines().nth(1).is_some_and(|when| when.contains("UTC")));
+    assert!(text.contains("Host: Max") && text.contains("With: Ada, Grace"));
+    assert!(text.ends_with(HOW_TO_JOIN));
+}
+
+#[test]
+fn the_invitation_uses_the_first_occurrence_of_a_clock_time_repeated_in_autumn() {
+    let mut store = Store::open(None);
+    let london = Zone::named("Europe/London").unwrap();
+    let start = at(2026, 10, 25, 1, 30);
+    let id = store
+        .put(None, &draft("Before the clocks change", start), "Max")
+        .unwrap();
+    let on_change = store.invitation_in(id, start.date, london).unwrap();
+    assert!(on_change.contains("Europe/London, UTC+01:00"));
+
+    let after_change = store
+        .invitation_in(id, start.date.add_days(1), london)
+        .unwrap();
+    assert!(after_change.contains("Europe/London, UTC+00:00"));
+}

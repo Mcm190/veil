@@ -1,4 +1,4 @@
-//! The Windows file open dialog (`IFileOpenDialog`), for importing a LUT.
+//! The Windows file open and save dialogs.
 //!
 //! Invariants:
 //! - Runs on its own thread with COM initialised as a single-threaded apartment, as the
@@ -15,7 +15,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FileOpenDialog,
+    FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH,
 };
 use windows::core::{HRESULT, w};
 
@@ -24,10 +25,29 @@ use crate::MediaError;
 /// Shows the dialog for one file of `pattern` (such as `*.cube`), labelled `kind`.
 /// `Ok(None)` when the person cancels.
 pub fn pick_file(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, MediaError> {
+    file_dialog(title, kind, pattern, None)
+}
+
+/// Shows the save dialog, with the system's normal confirmation before replacing a file.
+pub fn save_file(
+    title: &str,
+    kind: &str,
+    pattern: &str,
+    suggested: &str,
+) -> Result<Option<PathBuf>, MediaError> {
+    file_dialog(title, kind, pattern, Some(suggested))
+}
+
+fn file_dialog(
+    title: &str,
+    kind: &str,
+    pattern: &str,
+    suggested: Option<&str>,
+) -> Result<Option<PathBuf>, MediaError> {
     // SAFETY: initialises COM for this thread only; balanced below when it succeeded.
     let com =
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
-    let result = show(title, kind, pattern);
+    let result = show(title, kind, pattern, suggested);
     if com {
         // SAFETY: balances the successful CoInitializeEx above, on the same thread.
         unsafe { CoUninitialize() };
@@ -39,11 +59,22 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn show(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, MediaError> {
+fn show(
+    title: &str,
+    kind: &str,
+    pattern: &str,
+    suggested: Option<&str>,
+) -> Result<Option<PathBuf>, MediaError> {
     let failed = |_| MediaError::Unavailable("file dialog");
+    let class = if suggested.is_some() {
+        &FileSaveDialog
+    } else {
+        &FileOpenDialog
+    };
     // SAFETY: creates the system file dialog; the interface owns the reference.
-    let dialog: IFileOpenDialog =
-        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.map_err(failed)?;
+    let dialog: IFileDialog =
+        unsafe { CoCreateInstance(class, None, CLSCTX_INPROC_SERVER) }.map_err(failed)?;
+    let extension = pattern.strip_prefix("*.").map(wide);
     let (title, kind, pattern) = (wide(title), wide(kind), wide(pattern));
     let filters = [COMDLG_FILTERSPEC {
         pszName: windows::core::PCWSTR(kind.as_ptr()),
@@ -55,11 +86,23 @@ fn show(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, Media
         dialog
             .SetTitle(windows::core::PCWSTR(title.as_ptr()))
             .map_err(failed)?;
-        dialog.SetOkButtonLabel(w!("Import")).map_err(failed)?;
-        let options = dialog.GetOptions().map_err(failed)?;
-        dialog
-            .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
-            .map_err(failed)?;
+        let mut options = dialog.GetOptions().map_err(failed)? | FOS_FORCEFILESYSTEM;
+        if let Some(suggested) = suggested {
+            let name = wide(suggested);
+            dialog
+                .SetFileName(windows::core::PCWSTR(name.as_ptr()))
+                .map_err(failed)?;
+            if let Some(extension) = extension {
+                dialog
+                    .SetDefaultExtension(windows::core::PCWSTR(extension.as_ptr()))
+                    .map_err(failed)?;
+            }
+            options |= FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST;
+        } else {
+            dialog.SetOkButtonLabel(w!("Import")).map_err(failed)?;
+            options |= FOS_FILEMUSTEXIST;
+        }
+        dialog.SetOptions(options).map_err(failed)?;
     }
     // SAFETY: a modal dialog with no owner window; it runs its own message loop on this thread.
     match unsafe { dialog.Show(None) } {

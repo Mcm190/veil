@@ -261,7 +261,6 @@ capacity and continuity**. Security review, test evidence and diagnostics accomp
 | Priority | Work | Reason |
 |---|---|---|
 | Now | SHARE-01, FX-01, SHARE-02, then LOCAL-01 and immediate TRUST-01 design (AND-02, SDK-01, TRUST-02 and DIAG-01 are done) | Jeremy asked on 25 November 2026 for the sharing and camera features first; then prove the offline premise |
-| Alongside, by request | CAL-01 | Asked for on 6 December 2026: a Teams-style calendar, reusing MailCraft's, as the everyday way to plan calls |
 | Next | MOB-01, MOB-02, INVITE-01, DIST-01, HARD-01, SUPPLY-01 | Turn a successful connection into a usable repeatable phone/local experience, and harden the inputs that experience exposes |
 | Then | SDK-02, NET-01, NET-02, NET-03, DATA-01, CC-01, OPS-01 | Expose the shared engine, widen permitted reach and match WebRTC-class call quality on poor links |
 | Alongside platform work | DESK-01, ID-01, TEST-01, BIND-01, EMBED-01 | Stable identities, a cross-language boundary and a reference host prove shared use |
@@ -927,32 +926,6 @@ exist, with no strength control and no loadable LUTs. Design:
 Invalid and oversized files are rejected with tests. Strength 0% leaves the picture unchanged
 and 100% equals the full effect, with tests for each effect type. Measured frame cost stays
 within the camera's frame budget on the tested devices.
-
-### CAL-01 Plan calls in a Teams-style calendar
-
-**Outcome:** A person can plan a call in a calendar, send it to the people in it and start or
-join it on time, without a server and without weakening invites.
-**Status:** In progress (requested 06/12/2026). A left rail (Calls, Calendar, Settings), Day,
-Work week and Week grids, a date navigator, *Coming up*, reminders, `.ics` export and import,
-a copyable invitation and calendar settings exist on desktop. MailCraft's `mailcraft-time`,
-`mailcraft-model` and `mailcraft-ical` are shared from `UCSLabs/mailcraft` at a pinned
-revision; the screen ports MailCraft's calendar layout. Android has no calendar yet.
-**Target:** 0.2.0 desktop preview. **Depends on:** SUPPLY-01.
-
-A meeting holds a plan only: never an invite link, key or ticket. Veil invites are signed,
-expire and work once, so the host makes a fresh invite through pre-join when the meeting starts
-and sends it then; a guest pastes it into the meeting and joins through the usual checks and
-lobby. Sending a meeting is a file or text the person shares themselves; Veil uploads nothing.
-Imported `.ics` text is hostile input: bounded size, count and field lengths, never a panic.
-A meeting someone else hosts is never replaced by your own copy, and yours never by an import.
-
-**Complete when:** On Windows, macOS and Linux a tester plans a meeting, sends its `.ics` to a
-second device that imports it into Outlook or another calendar as well as Veil, gets the
-reminder, starts the call from the calendar, and the guest joins with the link sent at start.
-Editing and re-sending updates the guest's copy rather than doubling it. The editor, details,
-settings and banner are checked by hand at the default and a narrow window size. The `.ics`
-reader is in the HARD-01 fuzz set. `calendar.json` that fails to load is kept aside, not lost.
-Android shows the calendar or says plainly that it is desktop only.
 
 ### NET-02 Fail over between genuinely independent chosen helpers
 

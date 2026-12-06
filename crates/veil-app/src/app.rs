@@ -518,9 +518,10 @@ impl eframe::App for VeilApp {
             }
         }
         self.update_media(&ctx);
+        crate::screens::calendar::poll_export(self, &ctx);
         match std::mem::replace(&mut self.screen, Screen::Home) {
-            Screen::Home => {
-                self.screen = Screen::Home;
+            screen @ (Screen::Home | Screen::Calendar) => {
+                self.screen = screen;
                 if cfg!(target_os = "android") {
                     crate::mobile::home(self, ui);
                 } else {
@@ -528,18 +529,11 @@ impl eframe::App for VeilApp {
                     let due = self.calendar.due(crate::calendar::local_now());
                     crate::screens::rail::show(self, ui, due.len());
                     crate::screens::calendar::due_banner(self, ui, &due);
-                    if matches!(self.screen, Screen::Home) {
-                        crate::screens::home::show(self, ui);
+                    match self.screen {
+                        Screen::Home => crate::screens::home::show(self, ui),
+                        Screen::Calendar => crate::screens::calendar::show(self, ui),
+                        _ => {}
                     }
-                }
-            }
-            Screen::Calendar => {
-                self.screen = Screen::Calendar;
-                let due = self.calendar.due(crate::calendar::local_now());
-                crate::screens::rail::show(self, ui, due.len());
-                crate::screens::calendar::due_banner(self, ui, &due);
-                if matches!(self.screen, Screen::Calendar) {
-                    crate::screens::calendar::show(self, ui);
                 }
             }
             Screen::PreJoin { host } => {

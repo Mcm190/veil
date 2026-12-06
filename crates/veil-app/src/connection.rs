@@ -696,12 +696,13 @@ mod tests {
     #[test]
     fn a_removed_default_comes_back_blank_and_the_active_setup_is_kept() {
         let dir = temp_dir("setups-default-back");
+        let work = good();
         let file = SavedFile {
-            settings: good(),
+            settings: work.clone(),
             setups: vec![Setup {
                 id: 2,
                 name: "Work".into(),
-                settings: good(),
+                settings: work.clone(),
             }],
             active_setup: Some(2),
         };
@@ -709,7 +710,7 @@ mod tests {
         let store = Store::open(Some(dir.clone()));
         assert!(store.problem.is_none());
         assert_eq!(store.active_name(), "Work");
-        assert_eq!(store.saved, good());
+        assert_eq!(store.saved, work);
         let default = &store.setups()[0];
         assert_eq!(
             (default.id, default.name.as_str()),

@@ -13,7 +13,7 @@ from kit import (ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT
 from screens import LOGO_Y, H, W, call_view, home, prejoin
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
-LOGO_IN = [int(i) for i in sys.argv[3:7]]  # frames 1, 2, 4 and 5 (3 is a page)
+LOGO_IN = [int(i) for i in sys.argv[3:7]]  # frames 1, 2, 4 and 5 (3 and 3b are pages)
 STEP = 1400
 steps = []
 SX, SW = 400, 480  # every sheet: centred, 480 wide
@@ -58,64 +58,123 @@ for i, (at, title) in enumerate([("14:00", "Pairing on CAL-01"), ("16:00", "Demo
     soon += [text(480, 640 + i * 30, at, 14, 600, MUTED), text(536, 640 + i * 30, title, 14, 400, MUTED)]
 frame(steps, "2 Home · starting soon", STEP, home(soon), W, H)
 
-# 3. Calendar: a month to pick a day, the day's hours to book into. New meeting is the accent.
-kids = [icon(28, 30, "", 14, MUTED), text(48, 26, "Home", 14, 400, MUTED),
-        text(64, 64, "Calendar", 30, 600, TEXT),
-        text(888, 74, "Import .ics", 14, 400, LINK, 140, "right"),
-        *pill(1056, 62, 160, 44, "New meeting", ACCENT, glyph="plus")]
-# Month: Monday first; December 2026 starts on a Tuesday.
-mx, my, cell = 64, 140, 48
-kids += [text(mx, my, "December 2026", 17, 600, TEXT),
-         icon(mx + 7 * cell - 56, my + 5, "", 12, MUTED),
-         icon(mx + 7 * cell - 24, my + 5, "chev", 12, MUTED)]
-for i, d in enumerate("MTWTFSS"):
-    kids.append(text(mx + i * cell, my + 40, d, 12, 600, MUTED, cell, "center"))
-busy = {1, 3, 6, 7, 8, 9, 10, 14, 15, 16, 17, 21, 22}
-for n in range(35):
-    day = n  # 0 is Mon 30 Nov
-    x, y = mx + (n % 7) * cell, my + 66 + (n // 7) * 44
-    num, inside = (30, False) if day == 0 else ((day, True) if day <= 31 else (day - 31, False))
-    if inside and num == 8:
-        kids.append(rect(x + 6, y, cell - 12, 36, ACCENT, 10, name="Selected day"))
-    elif inside and num == 6:
-        kids.append(rect(x + 6, y, cell - 12, 36, TILE, 10, LINE, "Today"))
-    colour = TEXT if inside else LINE
-    kids.append(text(x, y + 8, str(num), 14, 600 if num in (6, 8) and inside else 400, colour, cell,
-                     "center"))
-    if inside and num in busy and num != 8:
-        kids.append(circle(x + cell / 2 - 2, y + 30, 4, MUTED, "Has meetings"))
-kids += [rect(mx, 432, 7 * cell, 1, LINE, name="Separator"),
-         text(mx, 452, "COMING UP", 12, 600, MUTED)]
-for i, (when, title, dot) in enumerate([("Today 10:30", "Design review", ACCENT),
-                                        ("Today 14:00", "Pairing on CAL-01", SPEAK),
-                                        ("Mon 09:00", "Standup", ACCENT)]):
-    y = 478 + i * 52
-    kids += [circle(mx, y + 8, 8, dot, "Who hosts"), text(mx + 18, y, title, 14, 600, TEXT),
-             text(mx + 18, y + 20, when, 13, 400, MUTED)]
-# The day: hours down the side, meetings as blocks, a free slot offers to book.
-dx, dw, top, hh, start = 448, 768, 184, 54, 8
-kids.append(text(dx, 140, "Tuesday 8 December", 20, 600, TEXT))
-for i, hour in enumerate(range(start, start + 11)):
-    y = top + i * hh
-    kids += [text(dx, y - 8, f"{hour:02d}:00", 12, 400, MUTED),
-             rect(dx + 56, y, dw - 56, 1, LINE, name="Hour line")]
-blocks = [(9, 0, 15, "Standup", "You host · every weekday", ACCENT),
-          (10, 0, 60, "Planning with Grace", "From Grace", SPEAK),
-          (16, 0, 45, "Demo dry run", "You host", ACCENT)]
-for hour, minute, length, title, sub, dot in blocks:
-    y = top + (hour - start + minute / 60) * hh
-    h = max(length / 60 * hh - 4, 22)
-    kids += [rect(dx + 64, y + 2, dw - 72, h, TILE, 8, name=f"Block {title}"),
-             rect(dx + 64, y + 2, 3, h, dot, 0, name="Who hosts")]
-    if h >= 40:
-        kids += [text(dx + 78, y + 8, title, 14, 600, TEXT), text(dx + 78, y + 28, sub, 12, 400, MUTED)]
+# 3. Calendar: a month to pick a day, then the day or the week by the hour, to book into.
+# New meeting is the one accent; Day and Week is a segmented control.
+DX, DW, START = 448, 768, 8  # the right column, and the first hour shown
+
+
+def page(week):
+    kids = [icon(28, 30, "", 14, MUTED), text(48, 26, "Home", 14, 400, MUTED),
+            text(64, 64, "Calendar", 30, 600, TEXT),
+            text(888, 74, "Import .ics", 14, 400, LINK, 140, "right"),
+            *pill(1056, 62, 160, 44, "New meeting", ACCENT, glyph="plus"),
+            rect(1056, 132, 160, 34, TILE, 10, name="Day or week")]
+    for i, label in enumerate(["Day", "Week"]):
+        on = (label == "Week") == week
+        if on:
+            kids.append(rect(1060 + i * 76, 136, 76, 26, RAISED, 8, name="Selected"))
+        kids.append(text(1060 + i * 76, 140, label, 13, 600 if on else 400, TEXT if on else MUTED,
+                         76, "center"))
+    # Month: Monday first; December 2026 starts on a Tuesday.
+    mx, my, cell = 64, 140, 48
+    kids += [text(mx, my, "December 2026", 17, 600, TEXT),
+             icon(mx + 7 * cell - 56, my + 5, "", 12, MUTED),
+             icon(mx + 7 * cell - 24, my + 5, "chev", 12, MUTED)]
+    for i, d in enumerate("MTWTFSS"):
+        kids.append(text(mx + i * cell, my + 40, d, 12, 600, MUTED, cell, "center"))
+    busy = {1, 3, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 21, 22}
+    for n in range(35):
+        x, y = mx + (n % 7) * cell, my + 66 + (n // 7) * 44
+        num, inside = (30, False) if n == 0 else ((n, True) if n <= 31 else (n - 31, False))
+        if week and n // 7 == 1:  # the chosen week, Mon 7 to Sun 13
+            if n % 7 == 0:
+                kids.append(rect(mx, y - 2, 7 * cell, 40, TILE, 10, name="Chosen week"))
+        if inside and num == 8 and not week:
+            kids.append(rect(x + 6, y, cell - 12, 36, ACCENT, 10, name="Selected day"))
+        elif inside and num == 6:
+            kids.append(rect(x + 6, y, cell - 12, 36, TILE, 10, LINE, "Today"))
+        selected = inside and num == 8 and not week
+        kids.append(text(x, y + 8, str(num), 14, 600 if num in (6, 8) and inside else 400,
+                         TEXT if inside else LINE, cell, "center"))
+        if inside and num in busy and not selected:
+            kids.append(circle(x + cell / 2 - 2, y + 30, 4, MUTED, "Has meetings"))
+    kids += [rect(mx, 432, 7 * cell, 1, LINE, name="Separator"),
+             text(mx, 452, "COMING UP", 12, 600, MUTED)]
+    for i, (when, title, dot) in enumerate([("Today 10:30", "Design review", ACCENT),
+                                            ("Today 14:00", "Pairing on CAL-01", SPEAK),
+                                            ("Mon 09:00", "Standup", ACCENT)]):
+        y = 478 + i * 52
+        kids += [circle(mx, y + 8, 8, dot, "Who hosts"), text(mx + 18, y, title, 14, 600, TEXT),
+                 text(mx + 18, y + 20, when, 13, 400, MUTED)]
+    return kids
+
+
+def hours(kids, top, hh, count, x0):
+    for i, hour in enumerate(range(START, START + count)):
+        y = top + i * hh
+        kids += [text(DX, y - 8, f"{hour:02d}:00", 12, 400, MUTED),
+                 rect(x0, y, DX + DW - x0, 1, LINE, name="Hour line")]
+
+
+def block(kids, x, w, top, hh, hour, minute, length, title, sub, dot, small=False):
+    y = top + (hour - START + minute / 60) * hh
+    h = max(length / 60 * hh - 4, 20)
+    kids += [rect(x, y + 2, w, h, TILE, 8, name=f"Block {title}"),
+             rect(x, y + 2, 3, h, dot, 0, name="Who hosts")]
+    if h >= 40 and not small:
+        kids += [text(x + 14, y + 8, title, 14, 600, TEXT), text(x + 14, y + 28, sub, 12, 400, MUTED)]
+    elif h >= 40:  # narrow: one line each, cut to fit
+        fit = int((w - 14) / 6.6)
+        short = title if len(title) <= fit else title[:fit - 1].rstrip() + "…"
+        kids += [text(x + 10, y + 6, short, 12, 600, TEXT),
+                 text(x + 10, y + 24, sub, 11, 400, MUTED)]
     else:
-        kids.append(text(dx + 78, y + 4, f"{title}  ·  {sub}", 12, 600, TEXT))
-ghost = rect(dx + 64, top + (13 - start) * hh + 2, dw - 72, hh - 4, "#1F1E26", 8, ACCENT, "Free slot")
-ghost["props"].update(dashes=[6, 4])
-kids += [ghost, icon(dx + 80, top + (13 - start) * hh + 20, "plus", 12, LINK),
-         text(dx + 100, top + (13 - start) * hh + 16, "Book 13:00", 14, 400, LINK)]
-frame(steps, "3 Calendar", 2 * STEP, kids, W, H)
+        kids.append(text(x + 10, y + 3, title if small else f"{title}  ·  {sub}", 12, 600, TEXT))
+
+
+def ghost(kids, x, w, top, hh, hour, label):
+    y = top + (hour - START) * hh
+    g = rect(x, y + 2, w, hh - 4, "#1F1E26", 8, ACCENT, "Free slot")
+    g["props"].update(dashes=[6, 4])
+    kids += [g, icon(x + 14, y + hh / 2 - 8, "plus", 12, LINK),
+             text(x + 32, y + hh / 2 - 12, label, 14, 400, LINK)]
+
+
+# 3a. The day: hours down the side, meetings as blocks, a free hour offers to book.
+kids = page(week=False)
+top, hh = 184, 54
+kids.append(text(DX, 140, "Tuesday 8 December", 20, 600, TEXT))
+hours(kids, top, hh, 11, DX + 56)
+for b in [(9, 0, 15, "Standup", "You host · every weekday", ACCENT),
+          (10, 0, 60, "Planning with Grace", "From Grace", SPEAK),
+          (16, 0, 45, "Demo dry run", "You host", ACCENT)]:
+    block(kids, DX + 64, DW - 72, top, hh, *b)
+ghost(kids, DX + 64, DW - 72, top, hh, 13, "Book 13:00")
+frame(steps, "3 Calendar · day", 2 * STEP, kids, W, H)
+
+# 3b. The week: seven columns, the same blocks smaller; a free hour still offers to book.
+kids = page(week=True)
+top, hh, gut = 212, 52, 56
+col = (DW - gut) / 7
+kids.append(text(DX, 140, "7 – 13 December", 20, 600, TEXT))
+for i, d in enumerate(["Mon 7", "Tue 8", "Wed 9", "Thu 10", "Fri 11", "Sat 12", "Sun 13"]):
+    kids.append(text(DX + gut + i * col, 180, d, 13, 600 if i == 1 else 400,
+                     ACCENT if i == 1 else MUTED, col, "center"))
+hours(kids, top, hh, 11, DX + gut)
+for i in range(1, 7):
+    kids.append(rect(DX + gut + i * col, top, 1, hh * 10, LINE, name="Day line"))
+week = [(0, 9, 0, 15, "Standup", "", ACCENT), (1, 9, 0, 15, "Standup", "", ACCENT),
+        (2, 9, 0, 15, "Standup", "", ACCENT), (3, 9, 0, 15, "Standup", "", ACCENT),
+        (4, 9, 0, 15, "Standup", "", ACCENT),
+        (1, 10, 0, 60, "Planning with Grace", "From Grace", SPEAK),
+        (1, 16, 0, 45, "Demo dry run", "You host", ACCENT),
+        (2, 14, 0, 60, "1:1 with Ada", "From Ada", SPEAK),
+        (3, 11, 0, 45, "Design crit", "You host", ACCENT),
+        (4, 15, 0, 60, "Retro", "You host", ACCENT)]
+for day, *b in week:
+    block(kids, DX + gut + day * col + 4, col - 8, top, hh, *b, small=True)
+ghost(kids, DX + gut + 2 * col + 4, col - 8, top, hh, 12, "Book")
+frame(steps, "3b Calendar · week", 7 * STEP, kids, W, H)
 
 # 4. New meeting: five fields with defaults; notes folded; Cancel and Save at the bottom.
 y0, sh = 56, 688  # the tall sheet

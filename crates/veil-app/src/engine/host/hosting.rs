@@ -224,6 +224,7 @@ impl Hosting {
                     // The lobby is off: the guest came straight in. Its token is burnt all the same.
                     Some(HostEvent::Entered(device)) => {
                         crate::note!("call: {} came in with the lobby off", short(&device));
+                        self.shared.update(|view| view.invites_used = view.invites_used.saturating_add(1));
                         self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
                     }
                     // Joins and leaves go to the log, so a call across networks shows when the
@@ -415,6 +416,7 @@ impl Hosting {
             since: Instant::now(),
         };
         self.shared.update(|view| {
+            view.invites_used = view.invites_used.saturating_add(1);
             view.lobby.push(knocker);
             if removed_earlier && !view.handover.removed_earlier.contains(&id) {
                 view.handover.removed_earlier.push(id);

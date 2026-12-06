@@ -164,14 +164,14 @@ impl CallView {
             self.notify("The invite link is not ready yet.");
         } else {
             ctx.copy_text(self.call.invite.clone());
-            self.notify("Invite link copied");
+            self.notify("Invite link copied. It lets one person in.");
         }
     }
 
     /// Puts the full invite link on the clipboard, for a guest the short one cannot reach.
     pub fn copy_full_invite(&mut self, ctx: &egui::Context) {
         ctx.copy_text(self.call.invite_full.clone());
-        self.notify("Full invite link copied");
+        self.notify("Full invite link copied. It lets one person in.");
     }
 
     /// The host is alone in a real call: show the invite where it cannot be missed.
@@ -231,6 +231,11 @@ impl CallView {
         }
         if let Some(why) = app.share.sound.take_error() {
             self.notify(&why);
+        }
+        // Each link lets one person in, so the host learns when one was used.
+        if self.call.invites_used > self.call.invites_told {
+            self.call.invites_told = self.call.invites_used;
+            self.notify(super::invite::USED);
         }
         // The host or a moderator asked you to mute. You can unmute again.
         if let Some(by) = self.call.mute_asked.take() {

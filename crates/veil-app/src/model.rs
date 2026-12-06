@@ -172,6 +172,11 @@ pub struct Call {
     pub invite_expires: u64,
     /// The host chose to keep each invite link working until the call ends.
     pub invite_until_end: bool,
+    /// For a host: how many of your links someone has used in this call. Each link lets one
+    /// person in, so each use replaces the link (`engine/host/hosting.rs`).
+    pub invites_used: u32,
+    /// How many of those uses the host has been told about.
+    pub invites_told: u32,
     /// For a host: guests wait in the lobby to be admitted. On unless the host turned it off.
     pub lobby_on: bool,
     pub epoch: u64,
@@ -231,6 +236,8 @@ impl Call {
             nearby_code: String::new(),
             invite_expires: 0,
             invite_until_end: false,
+            invites_used: 0,
+            invites_told: 0,
             lobby_on: true,
             epoch: 0,
             group: String::new(),

@@ -507,7 +507,8 @@ fn join_error(e: &CallError) -> String {
         }
         // The host gives out a fresh link after each knock, so an old one stops working.
         CallError::Refused(RefuseReason::TokenUsed) => String::from(
-            "This invite link was already used or has expired. Ask the host for a new one.",
+            "This invite link was already used or has expired. Each link lets one person in, \
+             so ask the host for your own.",
         ),
         CallError::Refused(RefuseReason::UnknownRoom) => {
             String::from("This invite is for a call that has ended.")

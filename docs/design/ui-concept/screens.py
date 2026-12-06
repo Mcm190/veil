@@ -92,15 +92,27 @@ def call_view(grid_w=W, panel=False, header=None):
             kids.append(text(x + (40 if muted else 20), y + th - 32, name, 13, 400, TEXT))
         y += th + gap
     # Floating control bar: media | conversation, then Leave on its own.
-    bx, by = 640 - 262, 716
-    kids.append(rect(bx, by, 524, 64, SURFACE, 32, LINE, "Control bar"))
-    for k, (g, fill, col) in enumerate([("micoff", "#4A2A30", DANGER), ("video", RAISED, TEXT),
-                                        ("share", RAISED, TEXT), ("smile", RAISED, TEXT)]):
-        kids += round_button(bx + 36 + k * 56, by + 32, 46, g, fill, col, 17)
-    kids.append(rect(bx + 262, by + 16, 1, 32, LINE, name="Divider"))
-    for k, g in enumerate(["chat", "people", "more"]):
-        kids += round_button(bx + 300 + k * 56, by + 32, 46, g, RAISED, TEXT, 17)
-    kids.append(circle(bx + 314, by + 12, 9, ACCENT, "Unread"))
-    kids.append(circle(bx + 370, by + 12, 9, WARN, "Waiting"))
-    kids += pill(bx + 524 + 16, by + 8, 108, 48, "Leave", DANGER, glyph="hangup")
+    # Sized by its buttons: 9 px padding, 46 px buttons, 8 px gaps, a divider with 8 px either
+    # side. Leave sits 8 px after it, and the whole group is centred.
+    pad, b, gap = 9, 46, 8
+    media = [("micoff", "#4A2A30", DANGER), ("video", RAISED, TEXT), ("share", RAISED, TEXT),
+             ("smile", RAISED, TEXT)]
+    talk = ["chat", "people", "more"]
+    bw = pad * 2 + (len(media) + len(talk)) * b + (len(media) + len(talk) - 2) * gap + gap * 2 + 1
+    leave_w = 108
+    bx, by = 640 - (bw + gap + leave_w) / 2, 716
+    kids.append(rect(bx, by, bw, 64, SURFACE, 32, LINE, "Control bar"))
+    x = bx + pad
+    for g, fill, col in media:
+        kids += round_button(x + b / 2, by + 32, b, g, fill, col, 17)
+        x += b + gap
+    kids.append(rect(x, by + 16, 1, 32, LINE, name="Divider"))
+    x += 1 + gap
+    for g in talk:
+        kids += round_button(x + b / 2, by + 32, b, g, RAISED, TEXT, 17)
+        if g in ("chat", "people"):
+            kids.append(circle(x + b - 12, by + 12, 8, ACCENT if g == "chat" else WARN,
+                               "Unread" if g == "chat" else "Waiting"))
+        x += b + gap
+    kids += pill(bx + bw + gap, by + 8, leave_w, 48, "Leave", DANGER, glyph="hangup")
     return kids

@@ -136,7 +136,7 @@ kids += [rect(X0, PY + 452, IW, 52, TILE, 12, name="Mirror row"),
 frame(steps, "4 Effects", 3 * STEP, kids, W, H)
 
 # 5. More: a short menu above its button, not a panel. Data use is segmented, not a list.
-mx, mw, mh = 640 + 150 - 140, 280, 300
+mx, mw, mh = 748 - 140, 280, 300  # centred over More (x 748 in screens.call_view)
 my = 716 - 12 - mh
 kids = call_view() + [rect(mx, my, mw, mh, SURFACE, 16, LINE, "More menu"),
                       text(mx + 16, my + 16, "DATA USE", 12, 600, MUTED),

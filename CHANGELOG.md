@@ -2,7 +2,26 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
-## Unreleased
+## 0.1.19, 06/12/2026
+
+### Added
+
+- **Ask someone to verify with one button.** Each person in the Security panel has Ask <name>
+  to verify. They see "<name> wants to verify you" over the call, with Not now and Accept.
+  Accept shows the whole 60-digit safety number on both screens: read it aloud, and each taps
+  Same number on their own device. Only that tap marks someone verified. Two devices that
+  already show different numbers say so at once and offer no way to verify. Not now stops
+  further asks from that person for the rest of the call. While you wait you can cancel your
+  ask, and an ask the other side cannot take is answered, so nobody is left waiting. Older
+  versions ignore the ask.
+
+### Changed
+
+- **Each invite link lets one person in, and Veil says so.** The link reads "One person per
+  link", copying it says so, and a guest with a used link is told to ask the host for their
+  own. The host is told when one of their links was used.
+- **Someone on a phone held upright no longer crushes the rest of the call.** The stage
+  layout no longer gives a tall picture most of the space at everyone else's expense.
 
 ### Fixed
 

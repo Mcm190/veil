@@ -6,6 +6,13 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
 
 ### Fixed
 
+- **A guest with their own rendezvous set can be reached by the other guests.** A guest who
+  chose a rendezvous in Settings registered there even when the host's call was on another
+  node, the host's own rendezvous included. That node refused with "unknown room", the guest
+  stayed on no rendezvous, and no other guest could reach them. Now such a guest registers
+  on the rendezvous in the invite instead, and veil.log says so. With Hide my address on, the
+  chosen rendezvous is kept, since the invite's would see your address, and veil.log says
+  other guests cannot reach you.
 - **Guests who reach the host over IPv6 can see each other.** Guests link to each other
   through the host's own rendezvous, which listened on IPv4 only. A guest who reached the
   host over IPv6 could reach the host but not the rendezvous, so other guests showed as

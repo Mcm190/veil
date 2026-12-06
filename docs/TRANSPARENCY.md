@@ -149,6 +149,13 @@ cannot read or change it, but whoever answers at those addresses sees the guest'
 and can refuse to give the invite. This happens even if the guest set a rendezvous of their
 own. "Copy full link" avoids the fetch.
 
+**A guest's own rendezvous.** A guest who set a rendezvous registers there, not on the one
+in the invite. If that node has no room for the call (the host runs the call on another
+node, such as the host's own rendezvous), the guest registers on the invite's rendezvous
+instead, so the other guests can reach them, and that node sees the guest's IP address, as
+it would for a guest with none set. With Hide my address on, Veil keeps the guest's own
+rendezvous: the invite's never sees their address, and other guests cannot reach them.
+
 The rendezvous passes on a member's address only after that member agrees. A request for an
 introduction or a relay session goes to the member first, and the member's app agrees only
 if its current routes expect the one asking (the host agrees to anyone holding the invite).

@@ -140,8 +140,13 @@ pub async fn run(
                 CallNode::for_invite_via(&identity, node, &invite, None).await
             }
             // A configured rendezvous wins over the invite's, for networks the host's cannot
-            // reach.
-            Some(addr) => CallNode::for_invite_via(&identity, node, &invite, Some(addr)).await,
+            // reach. With Hide my address it is never swapped: the invite's node would see
+            // this device's address. Otherwise, when it has no room for this call, the
+            // invite's is used, or nobody could reach this guest.
+            Some(addr) if config.relay_only => {
+                CallNode::for_invite_via(&identity, node, &invite, Some(addr)).await
+            }
+            Some(addr) => CallNode::for_invite_preferring(&identity, node, &invite, addr).await,
             None => CallNode::for_invite(&identity, node, &invite).await,
         }
     };
@@ -149,6 +154,22 @@ pub async fn run(
         call = start => call,
         () = wait_for_leave(&mut commands) => return Ok(()),
     };
+    if call.fell_back_to_invite_rendezvous() {
+        crate::note!(
+            "rendezvous: yours has no room for this call; using the host's from the invite"
+        );
+    } else if rendezvous.is_some()
+        && call.rendezvous_refusal() == Some(veil_rendezvous::Refusal::UnknownRoom)
+    {
+        crate::note!(
+            "rendezvous: yours has no room for this call, so other guests cannot reach you{}",
+            if config.relay_only {
+                " (Hide my address keeps it)"
+            } else {
+                ""
+            }
+        );
+    }
     let helper_needed = !config.local_only && (rendezvous.is_some() || invite.relay.is_some());
     let mut helper_watch = HelperWatch::start(&call, helper_needed, false);
     shared.diagnose(|d| {

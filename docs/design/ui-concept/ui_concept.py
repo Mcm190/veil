@@ -1,106 +1,29 @@
-"""Whole-UI concept for Veil: Rams for function, Apple's rules, One UI execution.
+﻿"""Whole-UI concept for Veil: Rams for function, Apple's rules, One UI execution.
 
 Usage: python ui_concept.py <veil-256.png> <out.json> [home_frame_id ended_frame_id]
 Then: figcraft-cli run out.json --out ui-concept.figcraft
 Frame ids for the logo come from a dry run without them (a fresh document numbers layers in
-order); without ids the logo is left out.
+order); without ids the logo is left out. Home, Pre-join and the call live in screens.py.
 """
 import json
 import sys
 
-from kit import (ACCENT, DANGER, LINE, LINK, MUTED, PAGE, RAISED, SPEAK, SURFACE, TEXT, TILE,
-                 WARN, avatar, circle, field, frame, icon, pill, rect, round_button, switch, text)
+from kit import (ACCENT, DANGER, LINE, MUTED, PAGE, RAISED, SPEAK, SURFACE, TEXT, TILE,
+                 WARN, avatar, frame, icon, pill, rect, round_button, switch, text)
+from screens import BACK, PEOPLE, call_view, home, prejoin
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
 LOGO_IN = [int(i) for i in sys.argv[3:5]]
 W, H, STEP = 1280, 800, 1400
 steps = []
-PEOPLE = [("AM", "Alex Morgan (You)", "#A83E6C", True), ("AO", "Amara Okafor", "#A83E6C", False),
-          ("KW", "Kenji Watanabe", "#A83E6C", False), ("LF", "Lucía Fernández", "#5B5BD6", True),
-          ("SP", "Sam Patel", "#5E8A2E", False)]
 
 
 def at(i):
     return i * STEP
 
 
-# 1. Home: one column, one primary action. Setup becomes a status chip; Settings a gear.
-kids = [*round_button(1236, 44, 40, "settings", RAISED, MUTED, 16, "Settings"),
-        rect(592, 120, 96, 96, PAGE, name="Logo slot"),
-        text(480, 244, "Sam", 24, 600, TEXT, 320, "center"),
-        icon(686, 252, "pencil", 13, MUTED),
-        *pill(480, 304, 320, 52, "New call", ACCENT, glyph="video"),
-        *field(480, 372, 320, "Paste an invite link", muted=True, h=52),
-        *round_button(774, 398, 36, "arrow", ACCENT, TEXT, 14, "Join"),
-        icon(560, 452, "wifi", 14, LINK),
-        text(582, 448, "Find nearby calls", 14, 400, LINK),
-        icon(566, 650, "cal", 14, MUTED),
-        text(588, 646, "Design review · 10:30", 14, 400, MUTED),
-        rect(510, 720, 260, 36, SURFACE, 18, LINE, "Setup chip"),
-        circle(530, 734, 8, SPEAK, "Ready dot"),
-        text(546, 728, "Default · Internet + local", 13, 400, MUTED),
-        icon(744, 732, "chev", 10, MUTED)]
-frame(steps, "1 Home", at(0), kids, W, H)
-
-# 2. Pre-join: the preview is the screen; controls sit on it; one Join button.
-kids = [icon(28, 30, "", 14, MUTED), text(48, 26, "Home", 14, 400, MUTED),
-        text(0, 52, "New call", 24, 600, TEXT, W, "center"),
-        rect(320, 104, 640, 360, TILE, 24, name="Preview"),
-        *avatar(640, 270, 112, "SP", "#5E8A2E"),
-        *round_button(594, 420, 52, "micoff", "#4A2A30", DANGER, 18, "Mic"),
-        *round_button(686, 420, 52, "video", RAISED, TEXT, 18, "Camera"),
-        text(0, 486, "Headset microphone  ·  Built-in camera", 13, 400, MUTED, W, "center"),
-        *field(480, 528, 320, "Sam"),
-        *pill(480, 620, 320, 52, "Join now", ACCENT),
-        text(0, 690, "Options", 14, 400, LINK, W, "center")]
-frame(steps, "2 Pre-join", at(1), kids, W, H)
-
-
-def call_view(grid_w=W, panel=False):
-    """The call: a quiet header, rounded tiles, one floating control bar."""
-    kids = [text(28, 22, "Weekly sync", 16, 600, TEXT),
-            icon(134, 26, "lock", 13, SPEAK),
-            text(156, 22, "00:25", 15, 400, MUTED),
-            rect(214, 20, 58, 24, "#3A3222", 12, name="Demo chip"),
-            text(214, 23, "Demo", 12, 600, WARN, 58, "center")]
-    gap, top = 12, 72
-    cols = 3 if not panel else 2
-    tw = (grid_w - 56 - gap * (cols - 1)) / cols
-    rows = [PEOPLE[:cols], PEOPLE[cols:]]
-    if panel:
-        rows = [PEOPLE[:2], PEOPLE[2:4], PEOPLE[4:]]
-    # Fill the height down to the control bar, keeping tiles no taller than 16:10.
-    th = min(tw * 0.625, (700 - top - gap * (len(rows) - 1)) / len(rows))
-    y = top
-    for row in rows:
-        x0 = (grid_w - (len(row) * tw + (len(row) - 1) * gap)) / 2
-        for j, (ini, name, colour, muted) in enumerate(row):
-            x = x0 + j * (tw + gap)
-            speaking = ini == "AO"
-            kids.append(rect(x, y, tw, th, TILE, 18, SPEAK if speaking else None, f"Tile {ini}"))
-            if speaking:
-                kids[-1]["props"]["strokeWeight"] = 2
-            kids += avatar(x + tw / 2, y + th / 2 - 6, 84 if not panel else 64, ini, colour)
-            lw = len(name) * 7.2 + (36 if muted else 16)
-            kids.append(rect(x + 12, y + th - 36, lw, 26, "#000000", 13, name="Label", opacity=0.45))
-            if muted:
-                kids.append(icon(x + 20, y + th - 30, "micoff", 11, DANGER))
-            kids.append(text(x + (40 if muted else 20), y + th - 32, name, 13, 400, TEXT))
-        y += th + gap
-    # Floating control bar: media | conversation, then Leave on its own.
-    bx, by = 640 - 262, 716
-    kids.append(rect(bx, by, 524, 64, SURFACE, 32, LINE, "Control bar"))
-    for k, (g, fill, col) in enumerate([("micoff", "#4A2A30", DANGER), ("video", RAISED, TEXT),
-                                        ("share", RAISED, TEXT), ("smile", RAISED, TEXT)]):
-        kids += round_button(bx + 36 + k * 56, by + 32, 46, g, fill, col, 17)
-    kids.append(rect(bx + 262, by + 16, 1, 32, LINE, name="Divider"))
-    for k, g in enumerate(["chat", "people", "more"]):
-        kids += round_button(bx + 300 + k * 56, by + 32, 46, g, RAISED, TEXT, 17)
-    kids.append(circle(bx + 314, by + 12, 9, ACCENT, "Unread"))
-    kids.append(circle(bx + 370, by + 12, 9, WARN, "Waiting"))
-    kids += pill(bx + 524 + 16, by + 8, 108, 48, "Leave", DANGER, glyph="hangup")
-    return kids
-
+frame(steps, "1 Home", at(0), home(), W, H)
+frame(steps, "2 Pre-join", at(1), prejoin(), W, H)
 
 # 3. Call.
 frame(steps, "3 Call", at(2), call_view(), W, H)

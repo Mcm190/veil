@@ -75,23 +75,25 @@ def prejoin(title="New call", note=None):
     return kids
 
 
-def call_view(grid_w=W, panel=False, header=None):
+def call_view(grid_w=W, panel=False, header=None, people=PEOPLE, dots=True, demo=True):
     """The call: a quiet header, rounded tiles, one floating control bar.
 
-    `header` adds layers to the header row, right of the Demo chip.
+    `header` adds layers to the header row, right of the Demo chip. With `people` empty the
+    stage is left for the caller to draw; `dots` are the unread and waiting dots on the bar.
     """
     kids = [text(28, 22, "Weekly sync", 16, 600, TEXT),
             icon(134, 26, "lock", 13, SPEAK),
-            text(156, 22, "00:25", 15, 400, MUTED),
-            rect(214, 20, 58, 24, "#3A3222", 12, name="Demo chip"),
-            text(214, 23, "Demo", 12, 600, WARN, 58, "center")]
+            text(156, 22, "00:25", 15, 400, MUTED)]
+    if demo:
+        kids += [rect(214, 20, 58, 24, "#3A3222", 12, name="Demo chip"),
+                 text(214, 23, "Demo", 12, 600, WARN, 58, "center")]
     kids += header or []
     gap, top = 12, 72
     cols = 3 if not panel else 2
     tw = (grid_w - 56 - gap * (cols - 1)) / cols
-    rows = [PEOPLE[:cols], PEOPLE[cols:]]
+    rows = [people[:cols], people[cols:]]
     if panel:
-        rows = [PEOPLE[:2], PEOPLE[2:4], PEOPLE[4:]]
+        rows = [people[:2], people[2:4], people[4:]]
     # Fill the height down to the control bar, keeping tiles no taller than 4:3.
     th = min(tw * 0.75,(700 - top - gap * (len(rows) - 1)) / len(rows))
     y = top
@@ -129,7 +131,7 @@ def call_view(grid_w=W, panel=False, header=None):
     x += 1 + gap
     for g in talk:
         kids += round_button(x + b / 2, by + 32, b, g, RAISED, TEXT, 17)
-        if g in ("chat", "people"):
+        if dots and g in ("chat", "people"):
             kids.append(circle(x + b - 12, by + 12, 8, ACCENT if g == "chat" else WARN,
                                "Unread" if g == "chat" else "Waiting"))
         x += b + gap

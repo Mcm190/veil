@@ -18,6 +18,14 @@ G = {
 }
 
 
+G.update({
+    "back": "", "warn": "", "refresh": "", "search": "",
+    "volume": "", "folder": "", "key": "", "sync": "",
+    "block": "", "error": "", "clock": "", "grid": "",
+    "full": "", "flip": "", "qr": "", "download": "",
+    "camera": "", "speaker": "", "send": "", "hand": "",
+})
+
 CHIPS = ("chip", "capsule", "switch", "grabber")
 
 
@@ -117,6 +125,26 @@ def switch(x, y, on):
 def avatar(cx, cy, d, initials, fill):
     return [circle(cx - d / 2, cy - d / 2, d, fill, f"Avatar {initials}"),
             text(cx - d / 2, cy - d * 0.27, initials, d * 0.36, 600, "#FFFFFF", d, "center")]
+
+
+class Board:
+    """Frames laid out in a row, and where the real logo goes in them (for build.py)."""
+
+    def __init__(self, w, h, step):
+        self.w, self.h, self.step, self.steps, self.logos = w, h, step, [], []
+
+    def add(self, name, kids, logo=None, index=None):
+        """`logo` is (x, y, size); `index` its place among the children (None: on top)."""
+        if logo:
+            self.logos.append([len(self.steps), *logo, index])
+        frame(self.steps, name, len(self.steps) * self.step, kids, self.w, self.h)
+
+    def save(self, path):
+        import json
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.steps, f, ensure_ascii=False)
+        with open(path + ".logos", "w", encoding="utf-8") as f:
+            json.dump(self.logos, f)
 
 
 def frame(steps, name, x, children, w, h, fill=PAGE):

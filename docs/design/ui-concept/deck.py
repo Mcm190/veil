@@ -12,7 +12,8 @@ import shutil
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / "slideshow"
 
-# (flow, title, note, desktop PNG relative to HERE or None, phone PNG name in mobile/ or None)
+# (flow, title, note, desktop PNG relative to HERE or None, phone PNG: a name in mobile/, a
+# path relative to HERE, or None)
 FLOWS = [
     ("Start", [
         ("First run", "A name is all Veil needs: no account, no sign-in. The device makes its keys.",
@@ -39,6 +40,12 @@ FLOWS = [
          "network.", "start/07 Connection check", "M10 Connection check"),
         ("Connection report", "A snapshot to copy. Addresses and keys stay out unless switched on.",
          "start/08 Connection report", "M11 Connection report"),
+        ("Default setup", "Veil's own settings, always there. It cannot be removed or changed; "
+         "changes start a new setup from it.", "features/10 Connection · Default",
+         "features-m/F11 Connection · Default"),
+        ("Setups · Default locked", "Default carries a lock and has no Remove. Other setups can "
+         "be removed.", "features/11 Setups · Default locked",
+         "features-m/F12 Setups · Default locked"),
     ]),
     ("Nearby calls", [
         ("Searching", "Only when asked; stops on Cancel, on leaving Home or after 20 seconds.",
@@ -84,11 +91,25 @@ FLOWS = [
         ("Invite QR", "The whole signed invite, made on the device; nothing is fetched.",
          "start/20 Invite QR", "M28 Invite"),
     ]),
+    ("Invite links", [
+        ("One person per link", "Said where the link is: each link lets one person in, so a "
+         "forwarded link is no use to a second guest.", "features/07 Invite · one person per link",
+         "features-m/F08 Invite · one person per link"),
+        ("Link used", "After each knock the host's link is replaced. The host is told, and the "
+         "next copy is the new link.", "features/08 Invite · link used",
+         "features-m/F09 Invite · link used"),
+        ("Already used", "A guest with a used link is told why and to ask for their own.",
+         "features/09 Invite · already used", "features-m/F10 Invite · already used"),
+    ]),
     ("The call", [
         ("Call", "A quiet header, rounded tiles, one floating bar sized by its buttons.",
          "3 Call", "M29 Call"),
-        ("Focus", "The speaker fills the stage; everyone else in a column, or a row on the phone.",
-         "incall/10 Focus", "M30 Focus"),
+        ("Phone held upright", "Every card keeps its picture's shape, so an upright phone is a "
+         "tall card. No split may crush the others into a strip.",
+         "features/06 Bento · phone upright", "features-m/F06 Bento · phone upright"),
+        ("Focus", "Desktop: the speaker on stage, the rest in a column. Phone, as FaceTime: the "
+         "speaker edge to edge, you in the corner, the rest small along the bottom.",
+         "incall/10 Focus", "features-m/F07 Focus · phone"),
         ("Next meeting", "A meeting coming up is a small chip, never a banner over the call.",
          "calendar/7 In a call · next meeting", "M31 In a call · next meeting"),
         ("Someone waiting", "A short notice with Admit; the system notifies too.",
@@ -109,6 +130,17 @@ FLOWS = [
          "panels/3 Security", "M34 Security"),
         ("Security · everyone", "One group message each, posted in a chat you trust, checks "
          "everyone at once.", "incall/06 Security · everyone", "M35 Security · everyone"),
+        ("Ask to verify", "One button on the person's row sends the ask.",
+         "features/01 Verify · ask", "features-m/F01 Verify · ask"),
+        ("Asked to verify", "A notice, not a dialog; the call goes on. Accept opens the number.",
+         "features/02 Verify · request", "features-m/F02 Verify · request"),
+        ("Compare the number", "Both read the whole number aloud. Each taps for themself; the "
+         "devices also check they agree.", "features/03 Verify · compare",
+         "features-m/F03 Verify · compare"),
+        ("Verified", "The row turns green. Nobody is verified on a tap alone.",
+         "features/04 Verify · verified", "features-m/F04 Verify · verified"),
+        ("Numbers differ", "Said plainly, nothing marked. Leave is one tap away.",
+         "features/05 Verify · numbers differ", "features-m/F05 Verify · numbers differ"),
         ("Security · old sheet", "Superseded: frame 5 of ui_concept.py still draws Security as a "
          "sheet. The panel replaces it.", "5 Security", None),
         ("Effects", "Thumbnails, not settings: background and look. Mirror is a switch.",
@@ -173,7 +205,8 @@ def main():
         for title, note, desk, phone in items:
             slides.append({"flow": flow, "title": title, "note": note,
                            "d": copy(desk, "d") if desk else None,
-                           "m": copy("mobile/" + phone, "m") if phone else None})
+                           "m": copy(phone if "/" in phone else "mobile/" + phone, "m")
+                           if phone else None})
     page = (HERE / "deck_template.html").read_text(encoding="utf-8")
     data = json.dumps(slides, ensure_ascii=False).replace("</", "<\\/")
     flows = sum(1 for _ in FLOWS)

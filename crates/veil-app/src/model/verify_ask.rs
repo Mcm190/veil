@@ -146,10 +146,20 @@ impl Call {
                 self.verify_ask = None;
                 Some(format!("{first} said not now"))
             }
+            // They asked again while you still have the comparison open: you are ready.
+            (Received::Ask, Some(Stage::Comparing { .. })) => {
+                self.outbox.push(Action::AnswerVerify(id, true));
+                None
+            }
             // They cancelled an ask still on your screen.
             (Received::Decline, Some(Stage::Incoming { .. })) => {
                 self.verify_ask = None;
                 None
+            }
+            // They cancelled just as you accepted.
+            (Received::Decline, Some(Stage::Comparing { .. })) => {
+                self.verify_ask = None;
+                Some(format!("{first} cancelled. Nobody was marked verified."))
             }
             _ => None,
         }
@@ -275,6 +285,28 @@ mod tests {
         assert!(them.verify_ask.is_some());
         them.verify_received(4, "Kenji", Received::Decline, true);
         assert!(them.verify_ask.is_none(), "their notice closes");
+    }
+
+    #[test]
+    fn a_cancel_crossing_your_accept_closes_the_comparison() {
+        let mut call = call();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        call.answer_verify(true);
+        let note = call.verify_received(4, "Kenji", Received::Decline, true).unwrap();
+        assert!(note.contains("cancelled"));
+        assert!(call.verify_ask.is_none());
+        assert!(!kenji(&call).verified);
+    }
+
+    #[test]
+    fn asking_again_while_they_still_compare_is_accepted() {
+        let mut call = call();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        call.answer_verify(true);
+        call.outbox.clear();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        assert_eq!(call.outbox, [Action::AnswerVerify(4, true)]);
+        assert_eq!(call.verify_ask.as_ref().unwrap().stage, Stage::Comparing { same: true });
     }
 
     #[test]

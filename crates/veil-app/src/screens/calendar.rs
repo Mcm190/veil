@@ -5,8 +5,7 @@
 //!
 //! Purpose: plan a call, send it to the people in it and start it on time. Clicking an empty
 //! time opens a new meeting there; clicking a meeting opens it, with Start for one you host and
-//! a place to paste the host's link for one you were sent. The reminder banner over Home and
-//! this page ([`due_banner`]) offers the same when a meeting is about to start.
+//! a place to paste the host's link for one you were sent.
 //!
 //! Invariants:
 //! - What a meeting holds is a plan only (`calendar.rs`): starting it makes a fresh invite
@@ -33,8 +32,7 @@ mod reminder;
 mod side;
 
 use dialogs::Editor;
-pub use files::poll_export;
-pub use reminder::due_banner;
+pub(super) use reminder::{call_chip, home_today};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -47,18 +45,18 @@ const THEIRS: Color32 = Color32::from_rgb(0x2F, 0xA8, 0xA0);
 /// Which days the grid shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Days {
-    Day,
     #[default]
+    Day,
     WorkWeek,
     Week,
 }
 
 impl Days {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Day => "Day",
-            Self::WorkWeek => "Work week",
-            Self::Week => "Week",
+    fn week(settings: &Settings) -> Self {
+        if settings.work_week_only {
+            Self::WorkWeek
+        } else {
+            Self::Week
         }
     }
 }
@@ -170,7 +168,10 @@ fn days_in_view(date: Date, days: Days, settings: &Settings) -> Vec<Date> {
 
 /// The Calendar page.
 pub fn show(app: &mut VeilApp, ui: &mut Ui) {
-    files::poll(app);
+    if header::page_tools(app, ui) {
+        app.go_home();
+        return;
+    }
     side::show(app, ui);
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(theme::PAGE))
@@ -189,6 +190,11 @@ pub fn show(app: &mut VeilApp, ui: &mut Ui) {
             grid::show(app, ui, &days, &shown);
         });
     dialogs::show(app, ui.ctx());
+}
+
+pub fn poll_files(app: &mut VeilApp, ctx: &egui::Context) {
+    files::poll_import(app, ctx);
+    files::poll_export(&mut app.calendar_view, ctx);
 }
 
 /// Shows `day` in the grid. A view that would leave it out (a weekend in the work week)
@@ -229,7 +235,7 @@ fn begin(app: &mut VeilApp, id: Id, day: Date, invite: Option<InviteLink>) {
         }
         app.nearby.stop();
         open_details(app, id, day);
-        app.calendar_view.date = day;
+        go_to(&mut app.calendar_view, day, &app.calendar.settings);
         app.calendar_view.ask_name = app.name.trim().is_empty();
         app.calendar_view.dialog_notice = Some(problem);
         app.screen = crate::app::Screen::Calendar;
@@ -275,7 +281,7 @@ fn clipped(
 /// screenshots need no clicks. `new` fills in an example meeting; `meeting` opens the next one.
 #[cfg(feature = "dev-ui")]
 pub fn dev_open(app: &mut VeilApp, open: &str) {
-    app.calendar_view.days = Days::Week;
+    app.calendar_view.days = Days::week(&app.calendar.settings);
     match open {
         "new" => {
             dialogs::open_editor(

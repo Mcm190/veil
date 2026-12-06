@@ -266,6 +266,7 @@ fn home_form(
             track_form_help(&label, HomeHelp::Name, help, show_tooltips);
             ui.add_space(12.0);
             start_section(app, ui, help, show_tooltips);
+            super::calendar::home_today(app, ui, ui.available_width().min(420.0));
             ui.add_space(20.0);
             ui.separator();
             ui.add_space(12.0);

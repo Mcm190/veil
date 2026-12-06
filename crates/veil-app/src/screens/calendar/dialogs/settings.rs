@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use mailcraft_time::Weekday;
 
+use super::super::{Days, go_to};
 use super::reminder_combo;
 use crate::app::VeilApp;
 use crate::calendar;
@@ -79,6 +80,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             });
             ui.checkbox(&mut draft.twelve_hour, "12-hour clock (3:05 PM)");
             ui.checkbox(&mut draft.week_numbers, "Show week numbers");
+            ui.checkbox(&mut draft.work_week_only, "Show only working days in Week");
             ui.add_space(GAP);
             ui.label(RichText::new("New meetings").font(theme::bold(14.0)));
             ui.horizontal(|ui| {
@@ -106,9 +108,15 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     if save && let Some(settings) = app.calendar_view.settings.clone() {
         match app.calendar.set_settings(settings) {
             Ok(()) => {
-                app.calendar_view.settings = None;
-                app.calendar_view.dialog_notice = None;
-                app.calendar_view.scrolled_for = None;
+                let view = &mut app.calendar_view;
+                let settings = &app.calendar.settings;
+                if view.days != Days::Day {
+                    view.days = Days::week(settings);
+                    go_to(view, view.date, settings);
+                }
+                view.settings = None;
+                view.dialog_notice = None;
+                view.scrolled_for = None;
             }
             // Kept open with the choices made, to try again.
             Err(problem) => app.calendar_view.dialog_notice = Some(problem),

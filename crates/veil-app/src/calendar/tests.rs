@@ -176,13 +176,15 @@ fn temp_dir(name: &str) -> PathBuf {
 fn invite_links_never_stay_in_notes() {
     let mut store = Store::open(None);
     let mut plan = draft("Sync", at(2026, 12, 9, 16, 0));
-    plan.notes = "Agenda https://example.org/doc\nJoin: veil:~AbC123 or (VEIL://join/x) ok".into();
+    plan.notes =
+        "Agenda\tveil:~AbC123\nRead https://example.org/docs/veil:calendar or (VEIL://join/x)"
+            .into();
     let id = store.put(None, &plan, "Max").unwrap();
     let notes = &store.get(id).unwrap().description;
-    assert!(!notes.to_lowercase().contains("veil:"), "{notes}");
+    assert!(notes.contains("https://example.org/docs/veil:calendar"));
     assert!(
-        notes.contains("https://example.org/doc"),
-        "other links stay"
+        !notes.contains("AbC123") && !notes.contains("join/x"),
+        "{notes}"
     );
     assert_eq!(notes.matches(INVITE_REMOVED).count(), 2);
     assert!(
@@ -194,7 +196,7 @@ fn invite_links_never_stay_in_notes() {
     // A word that only ends in "veil:" is not a link.
     assert_eq!(without_invites("unveil: the plan"), "unveil: the plan");
 
-    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:x\r\nDESCRIPTION:Use veil:~secret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:x\r\nDESCRIPTION:Use\tveil:~secret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     store.import(ics.as_bytes()).unwrap();
     let day = Date::new(2026, 12, 7).unwrap();
     let imported = &store.between(day, day)[0].event;
@@ -344,9 +346,9 @@ fn a_reminder_days_ahead_comes_due() {
 #[test]
 fn the_invitation_gives_the_occurrence_chosen() {
     let mut store = Store::open(None);
-    let id = store
-        .put(None, &draft("Weekly", at(2026, 12, 7, 9, 0)), "Max")
-        .unwrap();
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:weekly\r\nDTSTART:20261207T090030\r\nDTEND:20261207T093000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import(ics).unwrap();
+    let id = store.events[0].id;
     let text = store
         .invitation(id, Date::new(2026, 12, 14).unwrap())
         .unwrap();

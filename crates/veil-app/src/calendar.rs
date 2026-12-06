@@ -90,6 +90,8 @@ pub struct Settings {
     pub time_scale: u8,
     /// The date navigator says which week of the year a week is.
     pub week_numbers: bool,
+    /// The Week segment can show just the configured working days.
+    pub work_week_only: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +111,7 @@ impl Default for Settings {
             default_reminder: Some(15),
             time_scale: 30,
             week_numbers: false,
+            work_week_only: false,
         }
     }
 }
@@ -142,12 +145,13 @@ pub struct Shown {
     pub at: Occurrence,
 }
 
-/// A meeting about to start or under way, for the reminder banner.
+/// A meeting whose reminder is due.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Due {
     pub id: Id,
     pub day: Date,
     pub title: String,
+    pub start: DateTime,
     /// Minutes until it starts; zero or less once it has.
     pub minutes: i64,
     pub hosting: bool,
@@ -209,6 +213,13 @@ fn clean_line(text: &str, max: usize) -> String {
 fn clean_notes(text: &str) -> String {
     let kept: String = text
         .chars()
+        .map(|c| {
+            if c != '\n' && c.is_control() && c.is_whitespace() {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| *c == '\n' || !c.is_control())
         .collect();
     // Cut before and after: the replacement is longer than a short link.
@@ -218,31 +229,29 @@ fn clean_notes(text: &str) -> String {
 /// `text` with every word that starts `veil:` (any case), which is how every Veil invite
 /// starts, replaced by [`INVITE_REMOVED`]. Other links stay.
 fn without_invites(text: &str) -> String {
-    const PREFIX: &str = "veil:";
-    // ASCII lowercasing keeps every byte where it was, so offsets match `text`.
-    let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(PREFIX) {
-        let at = from + found;
-        let word_start = text[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric());
-        if !word_start {
-            from = at + PREFIX.len();
+    for token in text.split_inclusive(char::is_whitespace) {
+        let word = token.trim_end_matches(char::is_whitespace);
+        let Some((before_colon, _)) = word.split_once(':') else {
+            out.push_str(token);
+            continue;
+        };
+        // Check the first scheme, allowing wrappers and Markdown link destinations.
+        let scheme = before_colon
+            .rsplit(['(', '<', '[', '{', '"', '\'', '`', '*', '“', '‘'])
+            .next()
+            .unwrap_or_default();
+        if !scheme.eq_ignore_ascii_case("veil") {
+            out.push_str(token);
             continue;
         }
-        let end = text[at..]
-            .find(char::is_whitespace)
-            .map_or(text.len(), |n| at + n);
-        out.push_str(&text[done..at]);
+        let suffix = word.trim_end_matches([
+            ')', '>', ']', '}', '"', '\'', '`', '*', '”', '’', '.', ',', ';', '!', '?',
+        ]);
+        out.push_str(&word[..before_colon.len() - scheme.len()]);
         out.push_str(INVITE_REMOVED);
-        done = end;
-        from = end;
+        out.push_str(&token[suffix.len()..]);
     }
-    out.push_str(&text[done..]);
     out
 }
 

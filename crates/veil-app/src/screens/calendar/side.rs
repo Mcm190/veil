@@ -4,7 +4,7 @@ use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, Ui, pos
 use mailcraft_time::{Date, Weekday};
 
 use super::{
-    T, blocks::colour_of, chevron, clipped, days_in_view, files, go_to, mix, open_details, regular,
+    T, blocks::colour_of, chevron, clipped, days_in_view, go_to, mix, open_details, regular,
 };
 use crate::app::VeilApp;
 use crate::calendar::{self, Shown};
@@ -32,43 +32,29 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
         )
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = GAP;
-            let width = ui.available_width();
             date_navigator(app, ui);
-            ui.add_space(4.0);
-            ui.label(RichText::new("Coming up").font(theme::bold(14.0)));
-            upcoming(app, ui);
-            ui.add_space(8.0);
-            if pill(ui, Some(Icon::Folder), "Import .ics", Tone::Quiet, width)
-                .on_hover_text("Add a meeting someone sent you as a calendar (.ics) file.")
-                .clicked()
-                && veil_media::pick::start(
-                    files::IMPORT_OWNER,
-                    "Import a meeting",
-                    "Calendar (.ics)",
-                    "*.ics",
-                    calendar::MAX_ICS,
-                )
-            {
-                app.calendar_view.importing = true;
-            }
             if pill(
                 ui,
                 Some(Icon::Settings),
                 "Calendar settings",
                 Tone::Quiet,
-                width,
+                ui.available_width(),
             )
             .clicked()
             {
                 app.calendar_view.settings = Some(app.calendar.settings.clone());
                 app.calendar_view.dialog_notice = None;
             }
-            for text in [&app.calendar_view.notice, &app.calendar.problem]
-                .into_iter()
-                .flatten()
-            {
-                ui.label(RichText::new(text).small().color(MUTED));
-            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for text in [&app.calendar_view.notice, &app.calendar.problem]
+                    .into_iter()
+                    .flatten()
+                {
+                    ui.label(RichText::new(text).small().color(MUTED));
+                }
+                ui.label(RichText::new("Coming up").font(theme::bold(14.0)));
+                upcoming(app, ui);
+            });
         });
 }
 
@@ -97,6 +83,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
         T.text,
     );
     let mut step = 0;
+    let mut selected = None;
     for (i, (by, tip)) in [(1, "Next month"), (-1, "Previous month")]
         .into_iter()
         .enumerate()
@@ -201,18 +188,28 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
                 ink,
             );
             if resp.clicked() {
-                go_to(view, day, settings);
+                selected = Some(day);
             }
         }
     }
     if step != 0 {
         view.mini_month = month.add_months(step);
+        ui.ctx().request_repaint();
+    } else if let Some(day) = selected {
+        go_to(view, day, settings);
+        view.mini_month = day.start_of_month();
+        view.mini_for = day;
+        ui.ctx().request_repaint();
     } else if view.mini_for != view.date {
         // The navigator follows the grid when the grid moves to a month it does not show,
         // and leaves a month chosen with its arrows alone until then.
         view.mini_for = view.date;
-        if !in_view.iter().any(|d| d.start_of_month() == month) {
+        if !days_in_view(view.date, view.days, settings)
+            .iter()
+            .any(|d| d.start_of_month() == month)
+        {
             view.mini_month = view.date.start_of_month();
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -280,7 +277,11 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
             .clicked()
         {
             open_details(app, shown.event.id, shown.at.day);
-            app.calendar_view.date = shown.at.start.date;
+            go_to(
+                &mut app.calendar_view,
+                shown.at.start.date,
+                &app.calendar.settings,
+            );
         }
     }
 }

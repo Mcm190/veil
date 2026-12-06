@@ -21,12 +21,11 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         return;
     };
     let twelve = app.calendar.settings.twelve_hour;
-    let minutes = event.duration_minutes();
     let start = DateTime {
         date: day,
         ..event.start
     };
-    let end = start.add_minutes(minutes);
+    let end = event.end.add_days(event.start.date.days_until(day));
     let hosting = calendar::hosting(&event);
     #[derive(PartialEq)]
     enum Act {
@@ -97,7 +96,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             .labelled_by(label.id);
         }
         if hosting {
-            let start = pill(ui, Some(Icon::Video), "Start meeting", Tone::Primary, width)
+            let start = pill(ui, Some(Icon::Video), "Start call", Tone::Primary, width)
                 .on_hover_text("Opens the pre-join screen. Veil makes a fresh invite link there for you to send.");
             if start.clicked() {
                 act = Act::Start;
@@ -140,18 +139,20 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         } else {
             "Delete"
         };
-        let (edit, delete) = dialog::pair(
-            ui,
-            width,
-            dialog::Choice::new(None, "Edit", Tone::Quiet).enabled(hosting),
-            dialog::Choice::new(None, delete_label, Tone::Danger),
-        );
-        if edit.clicked() {
-            act = Act::Edit;
-        }
-        if delete.clicked() {
-            act = Act::Delete;
-        }
+        ui.horizontal(|ui| {
+            if hosting && ui.link("Edit").clicked() {
+                act = Act::Edit;
+            }
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(delete_label).color(theme::DANGER_HOVER))
+                        .frame(false),
+                )
+                .clicked()
+            {
+                act = Act::Delete;
+            }
+        });
         if let Some(notice) = &view.dialog_notice {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.label(RichText::new(notice).color(MUTED));

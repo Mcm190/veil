@@ -1,5 +1,7 @@
 //! File chooser integration for iCalendar interchange.
 
+use std::{thread, time::Duration};
+
 use crate::app::VeilApp;
 use eframe::egui;
 use mailcraft_model::Id;
@@ -13,9 +15,17 @@ const EXPORT_OWNER: pick::Owner = "calendar-export";
 const ICS_KIND: &str = "Calendar (.ics)";
 const ICS_PATTERN: &str = "*.ics";
 
-pub(super) struct Export {
-    meeting: (Id, Date),
-    ics: String,
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+pub(super) enum Export {
+    Choosing {
+        meeting: (Id, Date),
+        ics: String,
+    },
+    Writing {
+        meeting: (Id, Date),
+        worker: thread::JoinHandle<String>,
+    },
 }
 
 /// A file name for a meeting: its title with only letters, digits, spaces and dashes.
@@ -54,46 +64,71 @@ pub(super) fn save_ics(
         return Err("Finish the open file dialog first.");
     }
     view.dialog_notice = None;
-    view.saving = Some(Export { meeting, ics });
+    view.saving = Some(Export::Choosing { meeting, ics });
     Ok(())
 }
 
-pub fn poll_export(app: &mut VeilApp, ctx: &egui::Context) {
-    let view = &mut app.calendar_view;
-    if view.saving.is_none() {
-        return;
-    }
-    let Some(outcome) = pick::poll(EXPORT_OWNER) else {
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        return;
-    };
+pub(super) fn poll_export(view: &mut View, ctx: &egui::Context) {
     let Some(export) = view.saving.take() else {
         return;
     };
-    let note = match outcome {
-        Outcome::SavePath(path) => match crate::json_file::write_path(&path, export.ics.as_bytes())
-        {
-            Ok(()) => format!(
-                "Saved {}. Send it to the people in the meeting.",
-                path.display()
-            ),
-            Err(why) => format!("The file could not be saved: {why}"),
+    let (meeting, note) = match export {
+        Export::Choosing { meeting, ics } => match pick::poll(EXPORT_OWNER) {
+            None => {
+                view.saving = Some(Export::Choosing { meeting, ics });
+                ctx.request_repaint_after(POLL_INTERVAL);
+                return;
+            }
+            Some(Outcome::SavePath(path)) => {
+                let worker =
+                    thread::Builder::new()
+                        .name("calendar-export".into())
+                        .spawn(
+                            move || match crate::json_file::write_path(&path, ics.as_bytes()) {
+                                Ok(()) => format!(
+                                    "Saved {}. Send it to the people in the meeting.",
+                                    path.display()
+                                ),
+                                Err(why) => format!("The file could not be saved: {why}"),
+                            },
+                        );
+                match worker {
+                    Ok(worker) => {
+                        view.saving = Some(Export::Writing { meeting, worker });
+                        ctx.request_repaint_after(POLL_INTERVAL);
+                        return;
+                    }
+                    Err(why) => (meeting, format!("The file could not be saved: {why}")),
+                }
+            }
+            Some(Outcome::Failed(why)) => (meeting, why),
+            Some(Outcome::Cancelled | Outcome::Picked(_)) => return,
         },
-        Outcome::Failed(why) => why,
-        Outcome::Cancelled | Outcome::Picked(_) => return,
+        Export::Writing { meeting, worker } if worker.is_finished() => (
+            meeting,
+            worker
+                .join()
+                .unwrap_or_else(|_| String::from("The file could not be saved.")),
+        ),
+        pending => {
+            view.saving = Some(pending);
+            ctx.request_repaint_after(POLL_INTERVAL);
+            return;
+        }
     };
-    if view.open == Some(export.meeting) {
+    if view.open == Some(meeting) {
         view.dialog_notice = Some(note);
     } else {
         view.notice = Some(note);
     }
 }
 
-pub(super) fn poll(app: &mut VeilApp) {
+pub(super) fn poll_import(app: &mut VeilApp, ctx: &egui::Context) {
     if !app.calendar_view.importing {
         return;
     }
     let Some(outcome) = pick::poll(IMPORT_OWNER) else {
+        ctx.request_repaint_after(POLL_INTERVAL);
         return;
     };
     app.calendar_view.importing = false;

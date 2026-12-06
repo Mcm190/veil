@@ -1,6 +1,7 @@
 use super::{
     blocks::{next_start, pack_columns},
     files::file_name,
+    grid::clickable_span,
     header::{next_half_hour, range_title},
     *,
 };
@@ -77,6 +78,20 @@ fn a_short_meeting_stops_at_the_next_block_it_shares_width_with() {
         next_start(&spans[..2], &packed[..2], (555, column, columns)),
         None
     );
+}
+
+#[test]
+fn short_meetings_have_click_targets_beside_adjacent_meetings() {
+    let hour_h = 24.0;
+    for end in [540, 541] {
+        let short = clickable_span((540, end), hour_h);
+        let adjacent = clickable_span((541, 570), hour_h);
+        assert_eq!(pack_columns(&[short, adjacent]), [(0, 2), (1, 2)]);
+        assert!((short.1 - short.0) as f32 * hour_h / 60.0 - 2.0 >= 6.0);
+    }
+    let late = clickable_span((1439, 1439), hour_h);
+    assert_eq!(late.1, DAY_MINUTES);
+    assert!((late.1 - late.0) as f32 * hour_h / 60.0 - 2.0 >= 6.0);
 }
 
 #[test]

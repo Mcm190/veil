@@ -111,7 +111,7 @@ impl Store {
             date: day,
             ..event.start
         };
-        let end = start.add_minutes(event.duration_minutes());
+        let end = event.end.add_days(event.start.date.days_until(day));
         let repeated = day == event.start.date && event.start_repeated;
         let start_ts = zoned::instant_of(start, repeated, &|instant| zone.offset_at(instant));
         let offset = zone.offset_at(start_ts);

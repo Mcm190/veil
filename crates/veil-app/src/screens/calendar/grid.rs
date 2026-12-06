@@ -12,6 +12,15 @@ const GUTTER_W: f32 = 62.0;
 const DAY_HEAD_H: f32 = 52.0;
 const ROW_H: f32 = 24.0;
 const MIN_BLOCK_H: f32 = 18.0;
+const MIN_CLICKABLE_H: f32 = 6.0;
+
+// Give very short meetings space before packing so they can sit beside the next meeting
+// when their click targets would otherwise overlap.
+pub(super) fn clickable_span((start, end): (i64, i64), hour_h: f32) -> (i64, i64) {
+    let min_minutes = ((MIN_CLICKABLE_H + 2.0) * 60.0 / hour_h).ceil() as i64;
+    let start = start.min(DAY_MINUTES - min_minutes);
+    (start, end.max(start + min_minutes))
+}
 /// Most blocks laid out in one day column.
 const MAX_BLOCKS: usize = 200;
 
@@ -218,7 +227,9 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
         for (i, day) in days.iter().enumerate() {
             let mut blocks: Vec<(&Shown, (i64, i64))> = shown
                 .iter()
-                .filter_map(|s| blocks::span_on(s, *day).map(|span| (s, span)))
+                .filter_map(|s| {
+                    blocks::span_on(s, *day).map(|span| (s, clickable_span(span, hour_h)))
+                })
                 .take(MAX_BLOCKS)
                 .collect();
             blocks.sort_by_key(|(_, span)| *span);
@@ -226,14 +237,15 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
             let packed = blocks::pack_columns(&spans);
             for ((item, (start, end)), &(column, columns)) in blocks.iter().zip(&packed) {
                 let lane = (cols.width - 6.0) / columns as f32;
+                let inset = (lane * 0.2).min(2.0);
                 let x = cols.x(i) + 2.0 + column as f32 * lane;
                 let y0 = y_of(top, *start) + 1.0;
                 // A short meeting grows to be readable, but never under the next block it
                 // shares width with.
                 let next_top = blocks::next_start(&spans, &packed, (*end, column, columns))
-                    .map_or(f32::INFINITY, |later| y_of(top, later) - 1.0);
+                    .map_or(y_of(top, DAY_MINUTES), |later| y_of(top, later) - 1.0);
                 let y1 = (y_of(top, *end) - 1.0).max((y0 + MIN_BLOCK_H).min(next_top));
-                let block = Rect::from_min_max(pos2(x, y0), pos2(x + lane - 2.0, y1));
+                let block = Rect::from_min_max(pos2(x, y0), pos2(x + lane - inset, y1));
                 let resp = ui.interact(
                     block,
                     ui.scope_id()

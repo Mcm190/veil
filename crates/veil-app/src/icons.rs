@@ -73,9 +73,9 @@ pub enum Icon {
     Refresh,
     /// An arrow pointing left, for going back. Drawn where there is no Segoe font.
     Back,
-    /// A page of a calendar, for the Calendar in the rail. Drawn where there is no Segoe font.
+    /// A page of a calendar. Drawn where there is no Segoe font.
     Calendar,
-    /// Three sliders, for Settings in the rail. Drawn where there is no Segoe font.
+    /// Three sliders for calendar settings. Drawn where there is no Segoe font.
     Settings,
 }
 

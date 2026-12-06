@@ -11,7 +11,6 @@ pub(super) struct DueCache {
 
 struct Candidate {
     due: Due,
-    start: DateTime,
     reminder: i64,
     late: i64,
 }
@@ -36,14 +35,14 @@ impl Store {
             .iter()
             .flat_map(|cache| &cache.candidates)
             .filter_map(|candidate| {
-                let minutes = now.minutes_until(candidate.start);
+                let minutes = now.minutes_until(candidate.due.start);
                 (minutes <= candidate.reminder && minutes >= candidate.late).then(|| Due {
                     minutes,
                     ..candidate.due.clone()
                 })
             })
             .collect();
-        due.sort_by_key(|d| (d.minutes, d.id));
+        due.sort_by_key(|d| (d.start, d.id));
         due
     }
 
@@ -78,10 +77,10 @@ impl Store {
                                     id: event.id,
                                     day: at.day,
                                     title: event.title.clone(),
+                                    start: at.start,
                                     minutes,
                                     hosting: hosting(event),
                                 },
-                                start: at.start,
                                 reminder,
                                 late,
                             }

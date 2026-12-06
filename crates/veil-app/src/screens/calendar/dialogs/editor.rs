@@ -7,7 +7,10 @@ use mailcraft_time::{Date, DateTime};
 use super::{field_label, reminder_combo};
 use crate::app::VeilApp;
 use crate::calendar::{self, Draft};
-use crate::screens::{calendar::open_details, dialog};
+use crate::screens::{
+    calendar::{go_to, open_details},
+    dialog,
+};
 use crate::theme::{self, MUTED};
 use crate::widgets::Tone;
 
@@ -22,6 +25,7 @@ pub(in crate::screens::calendar) struct Editor {
     pub(in crate::screens::calendar) notes: String,
     reminder: Option<u32>,
     problem: Option<String>,
+    focus_title: bool,
 }
 
 pub(in crate::screens::calendar) fn open_editor(app: &mut VeilApp, start: DateTime) {
@@ -36,6 +40,7 @@ pub(in crate::screens::calendar) fn open_editor(app: &mut VeilApp, start: DateTi
         notes: String::new(),
         reminder: app.calendar.settings.default_reminder,
         problem: None,
+        focus_title: true,
     });
 }
 
@@ -53,6 +58,7 @@ pub(super) fn edit(app: &mut VeilApp, id: Id) {
         notes: event.description.clone(),
         reminder: event.reminder_minutes,
         problem: None,
+        focus_title: false,
     };
     app.calendar_view.open = None;
     app.calendar_view.editor = Some(editor);
@@ -85,7 +91,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     .desired_width(width),
             )
             .labelled_by(label.id);
-        if editor.id.is_none() && editor.title.is_empty() && !title.has_focus() {
+        if std::mem::take(&mut editor.focus_title) {
             title.request_focus();
         }
         ui.horizontal(|ui| {
@@ -207,7 +213,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     match app.calendar.put(id, &draft, &app.name) {
         Ok(id) => {
             app.calendar_view.editor = None;
-            app.calendar_view.date = start.date;
+            go_to(&mut app.calendar_view, start.date, &app.calendar.settings);
             open_details(app, id, start.date);
         }
         Err(problem) => {

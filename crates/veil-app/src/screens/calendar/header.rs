@@ -1,9 +1,11 @@
 //! The calendar toolbar, date range and view controls.
 
-use eframe::egui::{self, Align, Align2, Layout, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align, Align2, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use mailcraft_time::{Date, DateTime};
 
-use super::{Days, T, chevron, clipped, days_in_view, dialogs::open_editor, go_to, mix};
+use super::{Days, T, chevron, clipped, days_in_view, dialogs::open_editor, files, go_to, mix};
 use crate::app::VeilApp;
 use crate::calendar;
 use crate::icons::Icon;
@@ -39,6 +41,53 @@ pub(super) fn next_half_hour(now: DateTime) -> DateTime {
     let minutes = i64::from(now.minutes_of_day());
     let next = (minutes / 30 + 1) * 30;
     DateTime::at_midnight(now.date).add_minutes(next)
+}
+
+pub(super) fn page_tools(app: &mut VeilApp, ui: &mut Ui) -> bool {
+    let mut home = false;
+    egui::Panel::top("calendar-page-tools")
+        .frame(
+            egui::Frame::new()
+                .fill(theme::PAGE)
+                .stroke(Stroke::new(1.0, T.border))
+                .inner_margin(egui::Margin::symmetric(16, 8)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                home = ui
+                    .add(egui::Button::new(RichText::new("‹ Home").color(T.dim)).frame(false))
+                    .clicked();
+                ui.add_space(8.0);
+                ui.label(RichText::new("Calendar").font(theme::bold(19.0)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if crate::widgets::pill_sized(
+                        ui,
+                        Some(Icon::Calendar),
+                        "New meeting",
+                        Tone::Primary,
+                        140.0,
+                        36.0,
+                    )
+                    .clicked()
+                    {
+                        let start = next_half_hour(calendar::local_now());
+                        open_editor(app, start);
+                    }
+                    if ui.link("Import .ics").clicked()
+                        && veil_media::pick::start(
+                            files::IMPORT_OWNER,
+                            "Import a meeting",
+                            "Calendar (.ics)",
+                            "*.ics",
+                            calendar::MAX_ICS,
+                        )
+                    {
+                        app.calendar_view.importing = true;
+                    }
+                });
+            });
+        });
+    home
 }
 
 pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
@@ -96,74 +145,54 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
         x = br.max.x + 2.0;
     }
 
-    // The view switch and New meeting on the right, as in Teams.
-    let mut right = r.max.x - 16.0;
-    let new_w = 140.0;
-    let new_rect = Rect::from_min_size(pos2(right - new_w, top - 4.0), vec2(new_w, 36.0));
-    let mut new_ui = ui.new_child(
+    let segments = Rect::from_min_size(pos2(r.max.x - 126.0, top), vec2(110.0, height));
+    let mut switch = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(new_rect)
-            .layout(Layout::left_to_right(Align::Center)),
+            .id_salt("calendar-view-switch")
+            .max_rect(segments)
+            .layout(Layout::left_to_right(Align::Min)),
     );
-    if crate::widgets::pill_sized(
-        &mut new_ui,
-        Some(Icon::Video),
-        "New meeting",
-        Tone::Primary,
-        new_w,
-        36.0,
-    )
-    .clicked()
-    {
-        let start = next_half_hour(calendar::local_now());
-        open_editor(app, start);
-        return;
-    }
-    let view = &mut app.calendar_view;
-    right = new_rect.min.x - 16.0;
-    // Which days are shown: one button with a menu, as Teams' "Work week" drop-down.
-    let label = view.days.label();
-    let w = painter
-        .layout_no_wrap(label.into(), theme::bold(12.0), T.text)
-        .size()
-        .x
-        + 36.0;
-    let br = Rect::from_min_size(pos2(right - w, top), vec2(w, height));
-    let resp = ui.interact(br, ui.scope_id().with("calendar-days"), Sense::click());
-    painter.rect(
-        br,
-        4.0,
-        if resp.hovered() { T.hover } else { T.surface },
-        Stroke::new(1.0, mix(T.border, T.text, 0.25)),
-        StrokeKind::Inside,
-    );
-    painter.text(
-        pos2(br.min.x + 12.0, br.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        theme::bold(12.0),
-        T.text,
-    );
-    crate::widgets::chevron(&painter, pos2(br.max.x - 13.0, br.center().y), false, T.dim);
-    egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(140.0);
-        for days in [Days::Day, Days::WorkWeek, Days::Week] {
-            if ui
-                .selectable_label(view.days == days, days.label())
-                .clicked()
-            {
-                view.days = days;
-            }
+    switch.spacing_mut().item_spacing.x = 0.0;
+    switch.spacing_mut().interact_size.y = height;
+    let week = Days::week(settings);
+    for (label, days, corners) in [
+        (
+            "Day",
+            Days::Day,
+            egui::CornerRadius {
+                nw: 6,
+                sw: 6,
+                ..Default::default()
+            },
+        ),
+        (
+            "Week",
+            week,
+            egui::CornerRadius {
+                ne: 6,
+                se: 6,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let selected = view.days == days;
+        let button = egui::Button::new(RichText::new(label).font(theme::bold(12.0)))
+            .selected(selected)
+            .fill(if selected { T.hover } else { T.surface })
+            .stroke(Stroke::new(1.0, T.border))
+            .min_size(vec2(55.0, height))
+            .corner_radius(corners);
+        if switch.add(button).clicked() {
+            view.days = days;
         }
-    });
-    right = br.min.x - 2.0;
+    }
 
     let days = days_in_view(view.date, view.days, settings);
     if let (Some(&from), Some(&to)) = (days.first(), days.last()) {
         clipped(
             &painter,
             pos2(x + 10.0, r.center().y),
-            (right - x - 24.0).max(0.0),
+            (segments.min.x - x - 24.0).max(0.0),
             &range_title(from, to),
             theme::bold(17.0),
             T.text,

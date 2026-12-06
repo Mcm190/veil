@@ -4,8 +4,8 @@ use super::{
     CalendarFile, Draft, FILE, MAX_EVENTS, MAX_FILE, MAX_TITLE, Settings, Shown, Store, clean_line,
     clean_notes, hosting,
 };
-use mailcraft_model::{Address, Attendee, Event, Id};
-use mailcraft_time::Date;
+use mailcraft_model::{Address, Attendee, Event, Id, Occurrence};
+use mailcraft_time::{Date, DateTime};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -169,21 +169,41 @@ impl Store {
 
     /// Every occurrence from `from` to `to` (inclusive), in start order.
     pub fn between(&self, from: Date, to: Date) -> Vec<Shown> {
-        let mut shown: Vec<Shown> = self
+        self.occurrences(from, to)
+            .into_iter()
+            .map(|(event, at)| Shown {
+                event: event.clone(),
+                at,
+            })
+            .collect()
+    }
+
+    pub fn upcoming_today(&self, now: DateTime, limit: usize) -> Vec<Shown> {
+        self.occurrences(now.date, now.date)
+            .into_iter()
+            .filter(|(_, at)| at.start.date == now.date && at.start >= now)
+            .take(limit)
+            .map(|(event, at)| Shown {
+                event: event.clone(),
+                at,
+            })
+            .collect()
+    }
+
+    fn occurrences(&self, from: Date, to: Date) -> Vec<(&Event, Occurrence)> {
+        let mut occurrences: Vec<_> = self
             .events
             .iter()
-            .filter(|e| !e.cancelled)
-            .flat_map(|e| {
-                e.occurrences(from, to).into_iter().map(|at| Shown {
-                    event: e.clone(),
-                    at,
-                })
+            .filter(|event| !event.cancelled)
+            .flat_map(|event| {
+                event
+                    .occurrences(from, to)
+                    .into_iter()
+                    .map(move |at| (event, at))
             })
             .collect();
-        shown.sort_by(|a, b| {
-            (a.at.start, a.at.end, a.event.id).cmp(&(b.at.start, b.at.end, b.event.id))
-        });
-        shown
+        occurrences.sort_by_key(|(event, at)| (at.start, at.end, event.id));
+        occurrences
     }
 }
 

@@ -58,6 +58,7 @@ pub fn show(view: &mut CallView, app: &mut crate::app::VeilApp, ui: &mut Ui, now
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     right_side(view, app, ui);
+                    super::calendar::call_chip(app, ui);
                 });
             });
         });

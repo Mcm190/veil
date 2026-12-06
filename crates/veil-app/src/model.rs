@@ -21,6 +21,7 @@ use veil_security::safety::Side;
 
 pub mod handover;
 mod moderation;
+pub mod verify_ask;
 
 /// How a member's media reaches you, as `veil-probe` prints it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +141,10 @@ pub enum Action {
     Lobby(bool),
     /// Ask this person to mute their microphone (`model/moderation.rs`).
     Mute(u32),
+    /// Ask this person to compare safety numbers with you (`model/verify_ask.rs`).
+    AskVerify(u32),
+    /// Accept (`true`) or decline their ask to compare safety numbers.
+    AnswerVerify(u32, bool),
     /// Host only: name this person a moderator (`true`) or drop them.
     Moderator(u32, bool),
     /// Host of a persistent call: hand over to this person, or `None` for the best
@@ -172,6 +177,11 @@ pub struct Call {
     pub invite_expires: u64,
     /// The host chose to keep each invite link working until the call ends.
     pub invite_until_end: bool,
+    /// For a host: how many of your links someone has used in this call. Each link lets one
+    /// person in, so each use replaces the link (`engine/host/hosting.rs`).
+    pub invites_used: u32,
+    /// How many of those uses the host has been told about.
+    pub invites_told: u32,
     /// For a host: guests wait in the lobby to be admitted. On unless the host turned it off.
     pub lobby_on: bool,
     pub epoch: u64,
@@ -198,6 +208,12 @@ pub struct Call {
     pub you_moderate: bool,
     /// Who last asked you to mute, until the interface has muted you and said so.
     pub mute_asked: Option<String>,
+    /// The one open ask to verify, either way (`model/verify_ask.rs`).
+    pub verify_ask: Option<verify_ask::VerifyAsk>,
+    /// People you said Not now to; their asks are ignored for the rest of the call.
+    pub verify_declined: Vec<u32>,
+    /// A line to show about an ask to verify, until the interface has shown it.
+    pub verify_note: Option<String>,
     /// A persistent call's handover (`model/handover.rs`).
     pub handover: handover::Handover,
     pub(crate) next_id: u32,
@@ -231,6 +247,8 @@ impl Call {
             nearby_code: String::new(),
             invite_expires: 0,
             invite_until_end: false,
+            invites_used: 0,
+            invites_told: 0,
             lobby_on: true,
             epoch: 0,
             group: String::new(),
@@ -245,6 +263,9 @@ impl Call {
             moderators: Vec::new(),
             you_moderate: false,
             mute_asked: None,
+            verify_ask: None,
+            verify_declined: Vec::new(),
+            verify_note: None,
             handover: handover::Handover::default(),
             next_id: 1,
         }

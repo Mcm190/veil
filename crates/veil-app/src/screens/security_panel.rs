@@ -84,6 +84,8 @@ impl Status {
 /// What the person did in the open section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
+    /// Ask them to verify in the call (`verify_ask.rs`).
+    Ask,
     Copied,
     Confirmed,
     Forgot,
@@ -192,6 +194,13 @@ pub fn show(view: &mut CallView, ui: &mut Ui) {
     }
     match done {
         Some((_, _, Step::Copied)) => view.notify("Your code is copied"),
+        Some((id, name, Step::Ask)) => {
+            let opened = view.call.ask_verify(id);
+            view.verifying = None;
+            if opened && !view.call.demo {
+                view.notify(&format!("Asked {} to verify", first_name(&name)));
+            }
+        }
         Some((id, name, Step::Confirmed)) => {
             view.call.set_verified(id, true);
             view.verifying = None;
@@ -347,6 +356,14 @@ fn details(
                 let forget = wide(ui, None, "Forget", Tone::Quiet)
                     .on_hover_text("Stop treating this device as verified.");
                 return forget.clicked().then_some(Step::Forgot);
+            }
+            let ask = format!("Ask {} to verify", first_name(&person.name));
+            if !state.by_hand
+                && wide(ui, Some(Icon::Shield), &ask, Tone::Primary)
+                    .on_hover_text("You both read one number aloud, and each confirms it.")
+                    .clicked()
+            {
+                return Some(Step::Ask);
             }
             if state.by_hand {
                 by_hand(ui, person, state)

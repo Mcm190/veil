@@ -74,6 +74,8 @@ pub fn call(your_name: &str, is_host: bool, now: Instant) -> Call {
         nearby_code: String::new(),
         invite_expires: 0,
         invite_until_end: false,
+        invites_used: 0,
+        invites_told: 0,
         lobby_on: true,
         epoch: 1,
         group: String::new(),
@@ -89,6 +91,9 @@ pub fn call(your_name: &str, is_host: bool, now: Instant) -> Call {
         you_moderate: false,
         handover: crate::model::handover::Handover::default(),
         mute_asked: None,
+        verify_ask: None,
+        verify_declined: Vec::new(),
+        verify_note: None,
         next_id: 10,
     }
 }

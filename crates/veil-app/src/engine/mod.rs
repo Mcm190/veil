@@ -335,8 +335,17 @@ impl Engine {
                 Said::Chat { id, text } => call.receive(name, id, text, now),
                 Said::React { id, emoji, on } => call.reacted(from, name, id, &emoji, on),
                 Said::MuteYou => call.mute_asked = Some(name),
+                Said::Verify { step, same } => {
+                    let id = view.people.iter().find(|p| p.device == from).map(|p| p.id);
+                    if let Some(id) = id
+                        && let Some(note) = call.verify_received(id, &name, step, same)
+                    {
+                        call.verify_note = Some(note);
+                    }
+                }
             }
         }
+        call.tidy_verify();
     }
 
     /// The newest call stats (once a second) and each person's received sound level, 0 to 1,

@@ -188,7 +188,8 @@ fn join_errors_read_plainly() {
 #[test]
 fn a_used_invite_is_not_blamed_on_the_host() {
     let used = join_error(&CallError::Refused(RefuseReason::TokenUsed));
-    assert!(used.contains("Ask the host for a new one"), "{used}");
+    assert!(used.contains("ask the host for your own"), "{used}");
+    assert!(used.contains("one person"), "{used}");
     let declined = join_error(&CallError::Refused(RefuseReason::DeclinedByHost));
     assert_eq!(declined, "The host did not let you in.");
 }

@@ -47,6 +47,9 @@ pub(super) async fn act(
         | Action::React(..)
         | Action::Hand(_)
         | Action::Verify(..)
+        // The host loop sends asks to verify (`hosting.rs`).
+        | Action::AskVerify(_)
+        | Action::AnswerVerify(..)
         | Action::InviteUntilEnd(_)
         // Handover choices are the host loop's (`hosting.rs`); the rest are a member's.
         | Action::HandOver(_)

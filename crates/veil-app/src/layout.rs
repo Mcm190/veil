@@ -214,7 +214,9 @@ pub fn focus(aspects: &[f32], featured: usize, area: Rect, gap: f32) -> Vec<Rect
 /// Justified rows in input order: every cell has exactly its source's aspect ratio, so a
 /// card that hugs its picture fills its cell and no space is wasted inside cells. Tries
 /// every way to break the list into rows (up to [`JUSTIFY_MAX`] people) and keeps the one
-/// that shows the most picture, then centres the block in `area`. `None` past the limit.
+/// with the largest sum of log card areas, then centres the block in `area`. `None` past
+/// the limit. The log matters: by plain area, someone on a phone held upright at the end of
+/// the list would take the whole stage and crush everyone else into a thin row.
 pub fn justified(aspects: &[f32], area: Rect, gap: f32) -> Option<Vec<Rect>> {
     let count = aspects.len();
     if count == 0 || count > JUSTIFY_MAX || !area.is_finite() || area.width() <= 0.0 || area.height() <= 0.0 {
@@ -282,7 +284,8 @@ fn row_heights(aspects: &[f32], rows: &[usize], width: f32, gap: f32) -> Vec<f32
         .collect()
 }
 
-/// The scale that fits the rows into `area`, and the picture area shown at that scale.
+/// The scale that fits the rows into `area`, and the split's score at that scale: the sum of
+/// each card's log area, which favours splits where nobody is tiny.
 fn fit(aspects: &[f32], rows: &[usize], area: Rect, gap: f32) -> (f32, f32) {
     let heights = row_heights(aspects, rows, area.width(), gap);
     let room = (area.height() - gap * (rows.len() - 1) as f32).max(1.0);
@@ -293,7 +296,10 @@ fn fit(aspects: &[f32], rows: &[usize], area: Rect, gap: f32) -> (f32, f32) {
         .zip(&heights)
         .map(|(len, h)| {
             let h = h * scale;
-            let row: f32 = aspects[start..start + len].iter().map(|a| a * h * h).sum();
+            let row: f32 = aspects[start..start + len]
+                .iter()
+                .map(|a| (a * h * h).max(1.0).ln())
+                .sum();
             start += len;
             row
         })
@@ -329,6 +335,23 @@ mod tests {
         let one = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
         assert_eq!(focus(&[1.0], 0, one, 12.0), vec![one]);
         assert!(focus(&[], 0, one, 12.0).is_empty());
+    }
+
+    #[test]
+    fn an_upright_phone_never_takes_the_stage_from_everyone_else() {
+        let phone = Rect::from_min_size(pos2(16.0, 92.0), vec2(358.0, 644.0));
+        let (wide, upright) = (16.0 / 9.0, 9.0 / 16.0);
+        for aspects in [
+            vec![wide, upright, 4.0 / 3.0, upright],
+            vec![wide, upright, wide, 4.0 / 3.0, upright],
+        ] {
+            let cells = justified(&aspects, phone, 12.0).expect("fits");
+            let areas: Vec<f32> = cells.iter().map(|c| c.area()).collect();
+            let (small, large) = areas
+                .iter()
+                .fold((f32::MAX, 0.0f32), |(s, l), a| (s.min(*a), l.max(*a)));
+            assert!(large < small * 12.0, "{aspects:?}: {areas:?}");
+        }
     }
 
     #[test]

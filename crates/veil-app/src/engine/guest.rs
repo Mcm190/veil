@@ -252,6 +252,14 @@ pub async fn run(
                         session.ask_mute(id).await;
                         Flow::Stay
                     }
+                    Some(Command::Act(Action::AskVerify(id))) => {
+                        session.verify_step(id, None).await;
+                        Flow::Stay
+                    }
+                    Some(Command::Act(Action::AnswerVerify(id, accept))) => {
+                        session.verify_step(id, Some(accept)).await;
+                        Flow::Stay
+                    }
                     Some(Command::Act(
                         action @ (Action::Admit(_) | Action::Decline(_) | Action::Remove(_)),
                     )) => {
@@ -511,7 +519,8 @@ fn join_error(e: &CallError) -> String {
         }
         // The host gives out a fresh link after each knock, so an old one stops working.
         CallError::Refused(RefuseReason::TokenUsed) => String::from(
-            "This invite link was already used or has expired. Ask the host for a new one.",
+            "This invite link was already used or has expired. Each link lets one person in, \
+             so ask the host for your own.",
         ),
         CallError::Refused(RefuseReason::UnknownRoom) => {
             String::from("This invite is for a call that has ended.")

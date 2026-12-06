@@ -173,7 +173,9 @@ impl CallNode {
             );
             if let Some(other) = fallback.filter(|other| no_room && other.key != server.key) {
                 started = start(other).await;
-                fell_back = true;
+                // Only a registration that worked counts, so the log never claims a fallback
+                // the invite's node refused.
+                fell_back = started.is_ok();
             }
             match started {
                 Ok((handle, task)) => {

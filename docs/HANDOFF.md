@@ -20,7 +20,18 @@ Uncommitted on `main` in the Linux checkout (roadmap session
 - Tested: 16 new unit tests, the full `veil-app` suite, clippy, `licences.py --check` and
   `cargo deny check sources bans`. The page was screenshotted on Xvfb with sample meetings.
   Not tested: the dialogs by hand, Windows/macOS, a two-device send and join, Android (none).
-- Linux builds need `pipewire-devel` (libspa-sys) and a `libgbm.so` dev link to link tests.
+- Linux builds need the PipeWire development files (for libspa-sys) and GBM's development
+  link to link tests: `libpipewire-0.3-dev libgbm-dev` on Debian/Ubuntu, as CI installs them
+  (`.github/workflows/ci.yml` has the full list), or `pipewire-devel mesa-libgbm-devel` on
+  Fedora.
+- Review fixes after CodeRabbit (PR #160): a save that fails or would make `calendar.json`
+  too large to load is refused and rolled back, and the editor, dialog or import says why; an
+  unreadable file is set aside without replacing an earlier `.bad` copy, and nothing is saved
+  over it if it cannot be; `json_file::write_bytes` stages each write in its own file, so two
+  Veil processes never publish a partial file; `veil_media::pick` results go only to the page
+  that asked; `veil:` links in notes are replaced; over-long import UIDs are skipped, not cut;
+  pre-join failing (no name) keeps the reminder and pasted link and asks for the name in the
+  meeting dialog. The dialog behaviour was not checked by hand.
 
 ## Current work, 25/11/2026
 

@@ -524,8 +524,10 @@ impl eframe::App for VeilApp {
                 if cfg!(target_os = "android") {
                     crate::mobile::home(self, ui);
                 } else {
-                    crate::screens::rail::show(self, ui);
-                    crate::screens::calendar::due_banner(self, ui);
+                    // One clock reading and one reminder list for the rail and the banner.
+                    let due = self.calendar.due(crate::calendar::local_now());
+                    crate::screens::rail::show(self, ui, due.len());
+                    crate::screens::calendar::due_banner(self, ui, &due);
                     if matches!(self.screen, Screen::Home) {
                         crate::screens::home::show(self, ui);
                     }
@@ -533,8 +535,9 @@ impl eframe::App for VeilApp {
             }
             Screen::Calendar => {
                 self.screen = Screen::Calendar;
-                crate::screens::rail::show(self, ui);
-                crate::screens::calendar::due_banner(self, ui);
+                let due = self.calendar.due(crate::calendar::local_now());
+                crate::screens::rail::show(self, ui, due.len());
+                crate::screens::calendar::due_banner(self, ui, &due);
                 if matches!(self.screen, Screen::Calendar) {
                     crate::screens::calendar::show(self, ui);
                 }

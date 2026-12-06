@@ -27,6 +27,7 @@ use crate::calendar::{self, Draft, Settings, Shown};
 use crate::icons::Icon;
 use crate::theme::{self, ACCENT, GAP, LINE, MUTED, TEXT};
 use crate::widgets::{Tone, pill};
+use veil_security::short_invite::InviteLink;
 
 /// MailCraft's sizes: the header strip, the hour labels' width, the weekday row, a row of the
 /// hours at the usual scale, the least block height and the coloured edge of a block.
@@ -51,6 +52,8 @@ const UPCOMING_DAYS: i64 = 14;
 /// The colour of meetings you were sent: MailCraft's Teal (`CALENDAR_COLORS`).
 const THEIRS: Color32 = Color32::from_rgb(0x2F, 0xA8, 0xA0);
 const DIALOG_WIDTH: f32 = 420.0;
+/// The calendar import's name in `veil_media::pick`, so the LUT import never takes its file.
+const PICK_OWNER: veil_media::pick::Owner = "calendar";
 
 /// Which days the grid shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,6 +92,9 @@ pub struct View {
     date: Date,
     days: Days,
     mini_month: Date,
+    /// The grid date the mini month last followed, so a month arrow is not undone until the
+    /// grid moves.
+    mini_for: Date,
     editor: Option<Editor>,
     /// The meeting open in its dialog, and the day of the occurrence clicked.
     open: Option<(Id, Date)>,
@@ -97,6 +103,10 @@ pub struct View {
     confirm_delete: bool,
     settings: Option<Settings>,
     notice: Option<String>,
+    /// What the open dialog's last action came to, shown in that dialog.
+    dialog_notice: Option<String>,
+    /// Pre-join did not open for want of a name: the meeting dialog asks for one.
+    ask_name: bool,
     importing: bool,
     /// The hours were scrolled to the working day for this scale.
     scrolled_for: Option<u8>,
@@ -109,12 +119,15 @@ impl Default for View {
             date: today,
             days: Days::default(),
             mini_month: today.start_of_month(),
+            mini_for: today,
             editor: None,
             open: None,
             invite: String::new(),
             confirm_delete: false,
             settings: None,
             notice: None,
+            dialog_notice: None,
+            ask_name: false,
             importing: false,
             scrolled_for: None,
         }
@@ -321,6 +334,7 @@ fn side_pane(app: &mut VeilApp, ui: &mut Ui) {
                 .on_hover_text("Add a meeting someone sent you as a calendar (.ics) file.")
                 .clicked()
                 && veil_media::pick::start(
+                    PICK_OWNER,
                     "Import a meeting",
                     "Calendar (.ics)",
                     "*.ics",
@@ -339,6 +353,7 @@ fn side_pane(app: &mut VeilApp, ui: &mut Ui) {
             .clicked()
             {
                 app.calendar_view.settings = Some(app.calendar.settings.clone());
+                app.calendar_view.dialog_notice = None;
             }
             for text in [&app.calendar_view.notice, &app.calendar.problem]
                 .into_iter()
@@ -485,21 +500,72 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
                 ink,
             );
             if resp.clicked() {
-                view.date = day;
+                go_to(view, day, settings);
             }
         }
     }
     if step != 0 {
         view.mini_month = month.add_months(step);
-    } else if !(month..=month.end_of_month()).contains(&view.date)
-        && view.date.start_of_month() != month
-    {
-        // The navigator follows the grid to a month it does not show.
-        let shows = |d: Date| d.start_of_month() == month;
-        if !in_view.iter().any(|d| shows(*d)) {
+    } else if view.mini_for != view.date {
+        // The navigator follows the grid when the grid moves to a month it does not show,
+        // and leaves a month chosen with its arrows alone until then.
+        view.mini_for = view.date;
+        if !in_view.iter().any(|d| d.start_of_month() == month) {
             view.mini_month = view.date.start_of_month();
         }
     }
+}
+
+/// Shows `day` in the grid. A view that would leave it out (a weekend in the work week)
+/// becomes the day view, so the chosen day is always on screen.
+fn go_to(view: &mut View, day: Date, settings: &Settings) {
+    view.date = day;
+    if !days_in_view(day, view.days, settings).contains(&day) {
+        view.days = Days::Day;
+    }
+}
+
+/// Opens the details of meeting `id` on `day`. Another meeting's pasted link, delete
+/// confirmation and messages do not carry over to it.
+fn open_details(app: &mut VeilApp, id: Id, day: Date) {
+    let view = &mut app.calendar_view;
+    if view.open != Some((id, day)) {
+        view.invite.clear();
+        view.confirm_delete = false;
+        view.dialog_notice = None;
+        view.ask_name = false;
+    }
+    view.open = Some((id, day));
+}
+
+/// Opens pre-join for meeting `id` on `day`: to host it, or to join with `invite`. Its
+/// reminder is dismissed and the pasted link cleared only once pre-join has opened; when it
+/// does not (no name yet), the meeting's dialog shows why and asks for the name.
+fn begin(app: &mut VeilApp, id: Id, day: Date, invite: Option<InviteLink>) {
+    let host = invite.is_none();
+    if !host {
+        app.joining = invite;
+    }
+    app.demo = false;
+    super::home::start(app, host);
+    if let Some(problem) = app.home_error.take() {
+        if !host {
+            app.joining = None;
+        }
+        app.nearby.stop();
+        open_details(app, id, day);
+        app.calendar_view.date = day;
+        app.calendar_view.ask_name = app.name.trim().is_empty();
+        app.calendar_view.dialog_notice = Some(problem);
+        app.screen = crate::app::Screen::Calendar;
+        return;
+    }
+    app.calendar.dismiss(id, day);
+    let view = &mut app.calendar_view;
+    view.open = None;
+    view.invite.clear();
+    view.ask_name = false;
+    view.dialog_notice = None;
 }
 
 /// A small chevron pointing right (`forward`) or left.
@@ -573,7 +639,7 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            app.calendar_view.open = Some((shown.event.id, shown.at.day));
+            open_details(app, shown.event.id, shown.at.day);
             app.calendar_view.date = shown.at.start.date;
         }
     }
@@ -633,7 +699,7 @@ fn header(app: &mut VeilApp, ui: &mut Ui) {
         T.text,
     );
     if resp.on_hover_text(calendar::today().long()).clicked() {
-        view.date = calendar::today();
+        go_to(view, calendar::today(), settings);
     }
 
     let step = if view.days == Days::Day { 1 } else { 7 };
@@ -923,11 +989,15 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
             blocks.sort_by_key(|(_, span)| *span);
             let spans: Vec<(i64, i64)> = blocks.iter().map(|(_, span)| *span).collect();
             let packed = pack_columns(&spans);
-            for ((item, (start, end)), (column, columns)) in blocks.iter().zip(packed) {
+            for ((item, (start, end)), &(column, columns)) in blocks.iter().zip(&packed) {
                 let lane = (cols.width - 6.0) / columns as f32;
                 let x = cols.x(i) + 2.0 + column as f32 * lane;
                 let y0 = y_of(top, *start) + 1.0;
-                let y1 = (y_of(top, *end) - 1.0).max(y0 + MIN_BLOCK_H);
+                // A short meeting grows to be readable, but never under the next block it
+                // shares width with.
+                let next_top = next_start(&spans, &packed, (*end, column, columns))
+                    .map_or(f32::INFINITY, |later| y_of(top, later) - 1.0);
+                let y1 = (y_of(top, *end) - 1.0).max((y0 + MIN_BLOCK_H).min(next_top));
                 let block = Rect::from_min_max(pos2(x, y0), pos2(x + lane - 2.0, y1));
                 let resp = ui.interact(
                     block,
@@ -977,13 +1047,29 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
             }
         }
     });
-    if let Some(open) = clicked_event {
-        app.calendar_view.open = Some(open);
-        app.calendar_view.invite.clear();
-        app.calendar_view.confirm_delete = false;
+    if let Some((id, day)) = clicked_event {
+        open_details(app, id, day);
     } else if let Some(start) = clicked_slot {
         open_editor(app, start);
     }
+}
+
+/// The earliest start, at or after `end`, of a block whose share of the column's width
+/// overlaps the share of the block in `column` of `columns`.
+pub(crate) fn next_start(
+    spans: &[(i64, i64)],
+    packed: &[(usize, usize)],
+    (end, column, columns): (i64, usize, usize),
+) -> Option<i64> {
+    // Shares as fractions of the width, compared without rounding: a/b < c/d is a*d < c*b.
+    let overlaps =
+        |(c, n): (usize, usize)| c * columns < (column + 1) * n && column * n < (c + 1) * columns;
+    spans
+        .iter()
+        .zip(packed)
+        .filter(|((later, _), place)| *later >= end && overlaps(**place))
+        .map(|((later, _), _)| *later)
+        .min()
 }
 
 /// MailCraft's block: a soft fill of the meeting's colour, a stronger edge down its left, the
@@ -1101,7 +1187,10 @@ pub fn dev_open(app: &mut VeilApp, open: &str) {
     app.calendar_view.days = Days::Week;
     match open {
         "new" => {
-            open_editor(app, next_half_hour(calendar::local_now()).add_minutes(24 * 60));
+            open_editor(
+                app,
+                next_half_hour(calendar::local_now()).add_minutes(24 * 60),
+            );
             if let Some(editor) = app.calendar_view.editor.as_mut() {
                 editor.title = String::from("Roadmap review");
                 editor.minutes = 60;
@@ -1116,9 +1205,14 @@ pub fn dev_open(app: &mut VeilApp, open: &str) {
                 .between(now.date, now.date.add_days(UPCOMING_DAYS))
                 .into_iter()
                 .find(|s| s.at.end > now);
-            app.calendar_view.open = next.map(|s| (s.event.id, s.at.day));
+            if let Some(next) = next {
+                open_details(app, next.event.id, next.at.day);
+            }
         }
-        "settings" => app.calendar_view.settings = Some(app.calendar.settings.clone()),
+        "settings" => {
+            app.calendar_view.settings = Some(app.calendar.settings.clone());
+            app.calendar_view.dialog_notice = None;
+        }
         _ => {}
     }
 }
@@ -1325,7 +1419,7 @@ fn editor_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         Ok(id) => {
             app.calendar_view.editor = None;
             app.calendar_view.date = start.date;
-            app.calendar_view.open = Some((id, start.date));
+            open_details(app, id, start.date);
         }
         Err(problem) => {
             if let Some(editor) = app.calendar_view.editor.as_mut() {
@@ -1392,6 +1486,7 @@ fn details_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     }
     let mut act = Act::None;
     let view = &mut app.calendar_view;
+    let name = &mut app.name;
     let open = super::dialog::show(ctx, "calendar-details", &event.title, width, |ui| {
         ui.label(
             RichText::new(format!(
@@ -1437,6 +1532,16 @@ fn details_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                 });
         }
         ui.add_space(4.0);
+        if view.ask_name {
+            let label = field_label(ui, "Your name");
+            ui.add(
+                TextEdit::singleline(name)
+                    .hint_text("How others see you")
+                    .char_limit(veil_call::app_msg::MAX_NAME_CHARS)
+                    .desired_width(width),
+            )
+            .labelled_by(label.id);
+        }
         if hosting {
             let start = pill(ui, Some(Icon::Video), "Start meeting", Tone::Primary, width)
                 .on_hover_text("Opens the pre-join screen. Veil makes a fresh invite link there for you to send.");
@@ -1493,60 +1598,65 @@ fn details_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         if delete.clicked() {
             act = Act::Delete;
         }
+        if let Some(notice) = &view.dialog_notice {
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.label(RichText::new(notice).color(MUTED));
+            });
+        }
     });
     if !open {
-        app.calendar_view.open = None;
-        app.calendar_view.confirm_delete = false;
+        let view = &mut app.calendar_view;
+        view.open = None;
+        view.confirm_delete = false;
+        view.dialog_notice = None;
+        view.ask_name = false;
         return;
     }
-    match act {
-        Act::None => {}
+    let said = match act {
+        Act::None => return,
         Act::Start => {
-            app.calendar.dismiss(id, day);
-            app.calendar_view.open = None;
-            app.demo = false;
-            super::home::start(app, true);
-            if let Some(problem) = app.home_error.take() {
-                app.calendar_view.notice = Some(problem);
-            }
+            begin(app, id, day, None);
+            return;
         }
         Act::Join => match super::home::check_invite(&app.calendar_view.invite) {
             Ok(invite) => {
-                app.calendar.dismiss(id, day);
-                app.calendar_view.open = None;
-                app.calendar_view.invite.clear();
-                app.joining = Some(invite);
-                app.demo = false;
-                super::home::start(app, false);
-                if let Some(problem) = app.home_error.take() {
-                    app.calendar_view.notice = Some(problem);
-                }
+                begin(app, id, day, Some(invite));
+                return;
             }
-            Err(problem) => app.calendar_view.notice = Some(problem),
+            Err(problem) => problem,
         },
-        Act::Edit => edit(app, id),
-        Act::Copy => {
-            if let Some(text) = app.calendar.invitation(id) {
+        Act::Edit => {
+            edit(app, id);
+            return;
+        }
+        Act::Copy => match app.calendar.invitation(id, day) {
+            Some(text) => {
                 ctx.copy_text(text);
-                app.calendar_view.notice = Some(String::from("Invitation copied."));
+                String::from("Invitation copied.")
             }
+            None => String::from("That meeting is no longer in your calendar."),
+        },
+        Act::Save => match app.calendar.export(id) {
+            Some(ics) => save_ics(&event.title, &ics),
+            None => String::from("That meeting is no longer in your calendar."),
+        },
+        Act::Delete if !app.calendar_view.confirm_delete => {
+            app.calendar_view.confirm_delete = true;
+            return;
         }
-        Act::Save => {
-            app.calendar_view.notice = Some(match app.calendar.export(id) {
-                Some(ics) => save_ics(&event.title, &ics),
-                None => String::from("That meeting is no longer in your calendar."),
-            });
-        }
-        Act::Delete => {
-            if app.calendar_view.confirm_delete {
-                app.calendar.remove(id);
+        Act::Delete => match app.calendar.remove(id) {
+            Ok(()) => {
                 app.calendar_view.open = None;
                 app.calendar_view.confirm_delete = false;
-            } else {
-                app.calendar_view.confirm_delete = true;
+                return;
             }
-        }
-    }
+            Err(problem) => {
+                app.calendar_view.confirm_delete = false;
+                problem
+            }
+        },
+    };
+    app.calendar_view.dialog_notice = Some(said);
 }
 
 /// A file name for a meeting: its title with only letters, digits, spaces and dashes.
@@ -1582,16 +1692,8 @@ fn save_ics(title: &str, ics: &str) -> String {
     let Some(dir) = downloads() else {
         return String::from("Veil has no folder to save the file in on this device.");
     };
-    let name = file_name(title);
-    let mut chosen = name.clone();
-    for n in 2..100 {
-        if !dir.join(&chosen).exists() {
-            break;
-        }
-        chosen = format!("{} ({n}).ics", name.trim_end_matches(".ics"));
-    }
-    match crate::json_file::write_bytes(&dir, &chosen, ics.as_bytes()) {
-        Ok(()) => format!(
+    match write_new(&dir, &file_name(title), ics.as_bytes()) {
+        Ok(chosen) => format!(
             "Saved {} to {}. Send it to the people in the meeting.",
             chosen,
             dir.display()
@@ -1600,9 +1702,45 @@ fn save_ics(title: &str, ics: &str) -> String {
     }
 }
 
+/// Writes `bytes` to `dir` as `name`, or `name (2)` up to `name (99)`, whichever does not
+/// exist yet. Never replaces a file, even one made since the last look. Returns the name.
+fn write_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let stem = name.trim_end_matches(".ics");
+    for n in 1..100 {
+        let chosen = if n == 1 {
+            name.to_owned()
+        } else {
+            format!("{stem} ({n}).ics")
+        };
+        let path = dir.join(&chosen);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        return match file.write_all(bytes).and_then(|()| file.sync_all()) {
+            Ok(()) => Ok(chosen),
+            Err(e) => {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+                Err(e.to_string())
+            }
+        };
+    }
+    Err(format!(
+        "{name} and {stem} (2) to (99) are all taken. Move some away and try again."
+    ))
+}
+
 fn settings_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     let mut save = false;
     let mut cancel = false;
+    let notice = app.calendar_view.dialog_notice.as_deref();
     let Some(draft) = app.calendar_view.settings.as_mut() else {
         return;
     };
@@ -1688,12 +1826,23 @@ fn settings_dialog(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         );
         cancel = left.clicked();
         save = right.clicked();
+        if let Some(notice) = notice {
+            ui.label(RichText::new(notice).color(MUTED));
+        }
     });
-    if save && let Some(settings) = app.calendar_view.settings.take() {
-        app.calendar.set_settings(settings);
-        app.calendar_view.scrolled_for = None;
+    if save && let Some(settings) = app.calendar_view.settings.clone() {
+        match app.calendar.set_settings(settings) {
+            Ok(()) => {
+                app.calendar_view.settings = None;
+                app.calendar_view.dialog_notice = None;
+                app.calendar_view.scrolled_for = None;
+            }
+            // Kept open with the choices made, to try again.
+            Err(problem) => app.calendar_view.dialog_notice = Some(problem),
+        }
     } else if cancel || !open {
         app.calendar_view.settings = None;
+        app.calendar_view.dialog_notice = None;
     }
 }
 
@@ -1718,7 +1867,7 @@ fn poll_import(app: &mut VeilApp) {
     if !app.calendar_view.importing {
         return;
     }
-    let Some(outcome) = veil_media::pick::poll() else {
+    let Some(outcome) = veil_media::pick::poll(PICK_OWNER) else {
         return;
     };
     app.calendar_view.importing = false;
@@ -1757,13 +1906,13 @@ fn poll_import(app: &mut VeilApp) {
 
 /// The strip over Home and the Calendar while a meeting's reminder shows: what starts when,
 /// Start (or Open, for one you join) and Dismiss. Returns nothing; acts on `app`.
-pub fn due_banner(app: &mut VeilApp, ui: &mut Ui) {
-    let now = calendar::local_now();
-    let Some(due) = app.calendar.due(now).into_iter().next() else {
-        return;
-    };
+pub fn due_banner(app: &mut VeilApp, ui: &mut Ui, due: &[calendar::Due]) {
+    // Looked at again while idle, so a reminder that comes due shows on time on any page.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(20));
+    let Some(due) = due.first().cloned() else {
+        return;
+    };
     let mut act = 0;
     egui::Panel::top("calendar-due")
         .frame(
@@ -1809,18 +1958,10 @@ pub fn due_banner(app: &mut VeilApp, ui: &mut Ui) {
         });
     match act {
         1 => app.calendar.dismiss(due.id, due.day),
-        2 if due.hosting => {
-            app.calendar.dismiss(due.id, due.day);
-            app.demo = false;
-            super::home::start(app, true);
-            if let Some(problem) = app.home_error.take() {
-                app.calendar_view.notice = Some(problem);
-                app.screen = crate::app::Screen::Calendar;
-            }
-        }
+        2 if due.hosting => begin(app, due.id, due.day, None),
         2 => {
             app.nearby.stop();
-            app.calendar_view.open = Some((due.id, due.day));
+            open_details(app, due.id, due.day);
             app.calendar_view.date = due.day;
             app.screen = crate::app::Screen::Calendar;
         }
@@ -1880,6 +2021,64 @@ mod tests {
             pack_columns(&[(540, 600), (570, 630), (600, 660), (700, 720)]),
             [(0, 2), (1, 2), (0, 2), (0, 1)]
         );
+    }
+
+    #[test]
+    fn a_short_meeting_stops_at_the_next_block_it_shares_width_with() {
+        // 09:00–09:15 then 09:15–10:00, one lane: the first stops at the second.
+        let spans = [(540, 555), (555, 600)];
+        let packed = pack_columns(&spans);
+        assert_eq!(
+            next_start(&spans, &packed, (555, packed[0].0, packed[0].1)),
+            Some(555)
+        );
+        // Side by side, a block in the other half does not stop it.
+        let spans = [(540, 600), (540, 555), (600, 660)];
+        let packed = pack_columns(&spans);
+        assert_ne!(packed[0].0, packed[1].0);
+        let (column, columns) = packed[1];
+        assert_eq!(
+            next_start(&spans, &packed, (555, column, columns)),
+            Some(600)
+        );
+        assert_eq!(
+            next_start(&spans[..2], &packed[..2], (555, column, columns)),
+            None
+        );
+    }
+
+    #[test]
+    fn saving_a_file_never_replaces_one() {
+        let dir = std::env::temp_dir().join(format!("veil-ics-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Review.ics"), b"mine").unwrap();
+        assert_eq!(
+            write_new(&dir, "Review.ics", b"new").unwrap(),
+            "Review (2).ics"
+        );
+        for n in 3..100 {
+            std::fs::write(dir.join(format!("Review ({n}).ics")), b"mine").unwrap();
+        }
+        assert!(write_new(&dir, "Review.ics", b"new").is_err());
+        assert_eq!(std::fs::read(dir.join("Review (99).ics")).unwrap(), b"mine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn choosing_a_day_the_view_leaves_out_shows_that_day() {
+        let settings = Settings::default();
+        let mut view = View {
+            days: Days::WorkWeek,
+            ..View::default()
+        };
+        go_to(&mut view, d(2026, 12, 9), &settings);
+        assert!(
+            view.days == Days::WorkWeek,
+            "a weekday stays in the work week"
+        );
+        go_to(&mut view, d(2026, 12, 13), &settings);
+        assert!(view.days == Days::Day && view.date == d(2026, 12, 13));
     }
 
     #[test]

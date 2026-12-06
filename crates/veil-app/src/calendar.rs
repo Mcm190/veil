@@ -11,12 +11,17 @@
 //! Invariants:
 //! - A meeting holds a plan only: never an invite link, key or ticket. Veil invites are signed,
 //!   expire and work once, so the host makes a fresh one when the meeting starts and sends it
-//!   then. An `.ics` file Veil writes says so in its description.
+//!   then. An `.ics` file Veil writes says so in its description. A `veil:` link typed or
+//!   imported into notes is replaced with [`INVITE_REMOVED`] before it is kept.
 //! - Times are wall-clock times in this device's zone, as MailCraft keeps a local calendar.
 //! - Imported text is hostile: it is capped at [`MAX_ICS`] bytes and [`MAX_IMPORT`] events,
 //!   every text field is trimmed to a fixed length, and the reader never panics.
-//! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; one that does not load is set aside
-//!   as `calendar.json.bad` rather than overwritten, since meetings are not cheap to retype.
+//! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; a save that would pass the cap is
+//!   refused, so a saved file always loads again. One that does not load is set aside as
+//!   `calendar.json.bad` (or `.bad-2`, ...), never over an earlier copy; if it cannot be set
+//!   aside, nothing is saved over it.
+//! - A change is kept only once it is saved: when saving fails, the store goes back to what it
+//!   held and the caller gets the reason.
 //! - Nothing here touches the network.
 
 use std::collections::HashSet;
@@ -49,6 +54,14 @@ pub const TIME_SCALES: [u8; 4] = [60, 30, 15, 10];
 pub const REMINDERS: [u32; 6] = [0, 5, 10, 15, 30, 60];
 /// The meeting lengths offered, in minutes.
 pub const LENGTHS: [i64; 7] = [15, 30, 45, 60, 90, 120, 180];
+/// Longest UID matched on import; a longer one is skipped rather than cut, so two meetings
+/// never become one.
+const MAX_UID: usize = 255;
+/// The longest reminder an imported meeting keeps, in minutes: a week.
+const MAX_REMINDER: u32 = 7 * 24 * 60;
+/// What replaces a Veil invite link found in a meeting's notes.
+pub const INVITE_REMOVED: &str =
+    "[Veil invite link removed: the host sends a fresh one when the meeting starts]";
 /// What a meeting description sent from Veil ends with.
 pub const HOW_TO_JOIN: &str = "Join with Veil. The host sends the invite link when the meeting starts; Veil invites expire and work once.";
 
@@ -143,6 +156,8 @@ pub struct Imported {
 }
 
 pub struct Store {
+    /// Set when an unreadable file could not be set aside: nothing is saved over it.
+    blocked: Option<String>,
     dir: Option<PathBuf>,
     pub settings: Settings,
     events: Vec<Event>,
@@ -187,13 +202,43 @@ fn clean_line(text: &str, max: usize) -> String {
 }
 
 fn clean_notes(text: &str) -> String {
-    trim_chars(
-        &text
+    let kept: String = text
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect();
+    // Cut before and after: the replacement is longer than a short link.
+    trim_chars(&without_invites(&trim_chars(&kept, MAX_NOTES)), MAX_NOTES)
+}
+
+/// `text` with every word that starts `veil:` (any case), which is how every Veil invite
+/// starts, replaced by [`INVITE_REMOVED`]. Other links stay.
+fn without_invites(text: &str) -> String {
+    const PREFIX: &str = "veil:";
+    // ASCII lowercasing keeps every byte where it was, so offsets match `text`.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(PREFIX) {
+        let at = from + found;
+        let word_start = text[..at]
             .chars()
-            .filter(|c| *c == '\n' || !c.is_control())
-            .collect::<String>(),
-        MAX_NOTES,
-    )
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if !word_start {
+            from = at + PREFIX.len();
+            continue;
+        }
+        let end = text[at..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |n| at + n);
+        out.push_str(&text[done..at]);
+        out.push_str(INVITE_REMOVED);
+        done = end;
+        from = end;
+    }
+    out.push_str(&text[done..]);
+    out
 }
 
 /// The people named in `text`, separated by commas, semicolons or lines.
@@ -257,6 +302,7 @@ impl Store {
     /// Loads `calendar.json` from `dir`; `None` keeps everything in memory (tests, no folder).
     pub fn open(dir: Option<PathBuf>) -> Self {
         let mut store = Self {
+            blocked: None,
             dir,
             settings: Settings::default(),
             events: Vec::new(),
@@ -275,35 +321,75 @@ impl Store {
             Err(why) => {
                 crate::log::note(&format!("calendar: {FILE} did not load: {why}"));
                 // Keep the old file for the person to recover, out of the way of the next save.
-                let _ = std::fs::rename(dir.join(FILE), dir.join(format!("{FILE}.bad")));
-                store.problem = Some(format!(
-                    "Your saved calendar could not be read ({why}). It was kept as {FILE}.bad in Veil's folder."
-                ));
+                match set_aside(&dir) {
+                    Ok(kept) => {
+                        store.problem = Some(format!(
+                            "Your saved calendar could not be read ({why}). It was kept as {kept} in Veil's folder."
+                        ));
+                    }
+                    Err(moved) => {
+                        crate::log::note(&format!(
+                            "calendar: setting {FILE} aside failed: {moved}"
+                        ));
+                        let blocked = format!(
+                            "Your saved calendar could not be read ({why}) or set aside ({moved}). Veil will not save over it: move {FILE} out of Veil's folder, then restart Veil."
+                        );
+                        store.problem = Some(blocked.clone());
+                        store.blocked = Some(blocked);
+                    }
+                }
             }
         }
         store
     }
 
-    fn save(&mut self) {
+    /// Writes the calendar. Refused while an unreadable file could not be set aside, and when
+    /// the file would be too large to load again.
+    fn save(&mut self) -> Result<(), String> {
+        if let Some(blocked) = &self.blocked {
+            return Err(blocked.clone());
+        }
         let Some(dir) = &self.dir else {
-            return;
+            return Ok(());
         };
         let file = CalendarFile {
             settings: self.settings.clone(),
             events: self.events.clone(),
         };
-        match crate::json_file::write(dir, FILE, &file) {
-            Ok(()) => self.problem = None,
+        let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        if text.len() as u64 > MAX_FILE {
+            return Err(String::from(
+                "Your calendar is full. Delete old meetings or shorten long notes, then try again.",
+            ));
+        }
+        match crate::json_file::write_bytes(dir, FILE, text.as_bytes()) {
+            Ok(()) => {
+                self.problem = None;
+                Ok(())
+            }
             Err(why) => {
                 crate::log::note(&format!("calendar: saving failed: {why}"));
-                self.problem = Some(format!("Your calendar could not be saved: {why}"));
+                Err(format!("Your calendar could not be saved: {why}"))
             }
         }
     }
 
-    pub fn set_settings(&mut self, settings: Settings) {
-        self.settings = settings.cleaned();
-        self.save();
+    /// Makes `change`, then saves. If saving fails, the meetings and settings go back to what
+    /// they were, so nothing shows as kept that is not on disk.
+    fn commit<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
+        let events = self.events.clone();
+        let settings = self.settings.clone();
+        let out = change(self);
+        if let Err(why) = self.save() {
+            self.events = events;
+            self.settings = settings;
+            return Err(why);
+        }
+        Ok(out)
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) -> Result<(), String> {
+        self.commit(|store| store.settings = settings.cleaned())
     }
 
     pub fn get(&self, id: Id) -> Option<&Event> {
@@ -354,17 +440,18 @@ impl Store {
             event.organizer = (!host.is_empty()).then(|| Address::new(host, ""));
         }
         let id = event.id;
-        match self.events.iter_mut().find(|e| e.id == id) {
+        self.commit(|store| match store.events.iter_mut().find(|e| e.id == id) {
             Some(slot) => *slot = event,
-            None => self.events.push(event),
-        }
-        self.save();
+            None => store.events.push(event),
+        })?;
         Ok(id)
     }
 
-    pub fn remove(&mut self, id: Id) {
-        self.events.retain(|e| e.id != id);
-        self.save();
+    pub fn remove(&mut self, id: Id) -> Result<(), String> {
+        self.commit(|store| store.events.retain(|e| e.id != id))?;
+        // The id may be given to the next meeting: its dismissals go with this one.
+        self.dismissed.retain(|(dismissed, _)| *dismissed != id);
+        Ok(())
     }
 
     /// Every occurrence from `from` to `to` (inclusive), in start order.
@@ -390,23 +477,34 @@ impl Store {
     /// [`LATE`] minutes in), not dismissed, soonest first.
     pub fn due(&self, now: DateTime) -> Vec<Due> {
         let from = now.date.add_days(-1);
-        let to = now.date.add_days(1);
-        self.between(from, to)
-            .into_iter()
-            .filter_map(|shown| {
-                let reminder = i64::from(shown.event.reminder_minutes?);
-                let minutes = now.minutes_until(shown.at.start);
-                let late = -(LATE.min(shown.event.duration_minutes()));
-                let wanted = minutes <= reminder && minutes >= late;
-                (wanted && !self.dismissed.contains(&(shown.event.id, shown.at.day))).then(|| Due {
-                    id: shown.event.id,
-                    day: shown.at.day,
-                    title: shown.event.title.clone(),
-                    minutes,
-                    hosting: hosting(&shown.event),
-                })
+        // Far enough ahead for the longest reminder a meeting keeps.
+        let to = now.date.add_days(i64::from(MAX_REMINDER / (24 * 60)) + 1);
+        // Read in place: notes and people are not copied every frame.
+        let mut due: Vec<Due> = self
+            .events
+            .iter()
+            .filter(|e| !e.cancelled)
+            .filter_map(|e| Some((e, i64::from(e.reminder_minutes?))))
+            .flat_map(|(event, reminder)| {
+                let late = -(LATE.min(event.duration_minutes()));
+                event
+                    .occurrences(from, to)
+                    .into_iter()
+                    .filter_map(move |at| {
+                        let minutes = now.minutes_until(at.start);
+                        let wanted = minutes <= reminder && minutes >= late;
+                        (wanted && !self.dismissed.contains(&(event.id, at.day))).then(|| Due {
+                            id: event.id,
+                            day: at.day,
+                            title: event.title.clone(),
+                            minutes,
+                            hosting: hosting(event),
+                        })
+                    })
             })
-            .collect()
+            .collect();
+        due.sort_by_key(|d| (d.minutes, d.id));
+        due
     }
 
     pub fn dismiss(&mut self, id: Id, day: Date) {
@@ -451,7 +549,19 @@ impl Store {
             notes: file.notes.clone(),
             ..Imported::default()
         };
+        let before = (self.events.clone(), self.settings.clone());
         for incoming in file.events {
+            let uid = incoming.uid.trim();
+            if uid.chars().count() > MAX_UID || uid.chars().any(char::is_control) {
+                // Cut or cleaned, it could match a different meeting: leave it out.
+                report.skipped += 1;
+                let note =
+                    String::from("A meeting with an over-long or malformed ID was left out.");
+                if !report.notes.contains(&note) {
+                    report.notes.push(note);
+                }
+                continue;
+            }
             let incoming = cleaned_import(incoming);
             let uid = incoming.uid.clone();
             let same = (!uid.is_empty())
@@ -477,28 +587,34 @@ impl Store {
                 }
             }
         }
-        if report.added + report.updated > 0 {
-            self.save();
+        if report.added + report.updated > 0
+            && let Err(why) = self.save()
+        {
+            (self.events, self.settings) = before;
+            return Err(why);
         }
         Ok(report)
     }
 
-    /// A plain invitation to paste into a chat or an email: what, when (with the zone), who
-    /// hosts, and how to join.
-    pub fn invitation(&self, id: Id) -> Option<String> {
+    /// A plain invitation to paste into a chat or an email: what, when (the occurrence on
+    /// `day`, with the zone), who hosts, and how to join.
+    pub fn invitation(&self, id: Id, day: Date) -> Option<String> {
         let event = self.get(id)?;
         let twelve = self.settings.twelve_hour;
         let zone = zone();
-        let start_ts = event
-            .start
-            .to_timestamp(zone.offset_at(mailcraft_time::now()));
+        let start = DateTime {
+            date: day,
+            ..event.start
+        };
+        let end = start.add_minutes(event.duration_minutes());
+        let start_ts = start.to_timestamp(zone.offset_at(mailcraft_time::now()));
         let offset = zone.offset_at(start_ts);
         let mut text = format!(
             "{}\n{}, {} – {} ({})\n",
             event.title,
-            event.start.date.long(),
-            event.start.time_short(twelve),
-            event.end.time_short(twelve),
+            start.date.long(),
+            start.time_short(twelve),
+            end.time_short(twelve),
             zone_label(zone, offset),
         );
         if let Some(host) = &event.organizer
@@ -542,7 +658,8 @@ fn cleaned_import(mut event: Event) -> Event {
     }
     event.description = clean_notes(&event.description);
     event.location = clean_line(&event.location, MAX_TITLE);
-    event.uid = clean_line(&event.uid, 255);
+    // Checked by the caller: at most MAX_UID characters and no control characters.
+    event.uid = event.uid.trim().to_owned();
     event.attendees.truncate(MAX_PEOPLE);
     for person in &mut event.attendees {
         person.address.name = clean_line(&person.address.name, veil_call::app_msg::MAX_NAME_CHARS);
@@ -555,9 +672,37 @@ fn cleaned_import(mut event: Event) -> Event {
     if event.start.minutes_until(event.end) > MAX_MINUTES * 14 {
         event.end = event.start.add_minutes(MAX_MINUTES * 14);
     }
-    event.reminder_minutes = event.reminder_minutes.filter(|m| *m <= 7 * 24 * 60);
+    event.reminder_minutes = event.reminder_minutes.filter(|m| *m <= MAX_REMINDER);
     event.imported = String::from("ics");
     event
+}
+
+/// Moves the unreadable `calendar.json` to the first free `calendar.json.bad`,
+/// `calendar.json.bad-2`, ... name, never over an earlier copy. Returns the name it got.
+fn set_aside(dir: &std::path::Path) -> Result<String, String> {
+    for n in 1..=100 {
+        let name = if n == 1 {
+            format!("{FILE}.bad")
+        } else {
+            format!("{FILE}.bad-{n}")
+        };
+        let to = dir.join(&name);
+        if to.exists() {
+            continue;
+        }
+        // A hard link fails if `to` exists, so even a copy made since the check is kept.
+        return match std::fs::hard_link(dir.join(FILE), &to) {
+            Ok(()) => std::fs::remove_file(dir.join(FILE))
+                .map(|()| name)
+                .map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Some file systems have no hard links: a rename, just checked to be free.
+            Err(_) => std::fs::rename(dir.join(FILE), &to)
+                .map(|()| name)
+                .map_err(|e| e.to_string()),
+        };
+    }
+    Err(String::from("too many earlier copies"))
 }
 
 /// A UID no other calendar has: 128 random bits.
@@ -712,6 +857,195 @@ mod tests {
         }
     }
 
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("veil-cal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn invite_links_never_stay_in_notes() {
+        let mut store = Store::open(None);
+        let mut plan = draft("Sync", at(2026, 12, 9, 16, 0));
+        plan.notes =
+            "Agenda https://example.org/doc\nJoin: veil:~AbC123 or (VEIL://join/x) ok".into();
+        let id = store.put(None, &plan, "Max").unwrap();
+        let notes = &store.get(id).unwrap().description;
+        assert!(!notes.to_lowercase().contains("veil:"), "{notes}");
+        assert!(
+            notes.contains("https://example.org/doc"),
+            "other links stay"
+        );
+        assert_eq!(notes.matches(INVITE_REMOVED).count(), 2);
+        assert!(
+            !store
+                .invitation(id, plan.start.date)
+                .unwrap()
+                .contains("veil:~")
+        );
+        // A word that only ends in "veil:" is not a link.
+        assert_eq!(without_invites("unveil: the plan"), "unveil: the plan");
+
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:x\r\nDESCRIPTION:Use veil:~secret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        store.import(ics.as_bytes()).unwrap();
+        let day = Date::new(2026, 12, 7).unwrap();
+        let imported = &store.between(day, day)[0].event;
+        assert!(!imported.description.contains("veil:"));
+    }
+
+    #[test]
+    fn a_long_uid_is_skipped_not_cut_and_a_repeat_still_updates() {
+        let mut store = Store::open(None);
+        let event = |uid: &str, title: &str| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n"
+            )
+        };
+        let long = "u".repeat(MAX_UID);
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\n{}{}{}END:VCALENDAR\r\n",
+            event(&format!("{long}a"), "One"),
+            event(&format!("{long}b"), "Two"),
+            event(&long, "Three"),
+        );
+        let report = store.import(ics.as_bytes()).unwrap();
+        assert_eq!((report.added, report.skipped), (1, 2));
+        assert!(!report.notes.is_empty(), "says why");
+        let again = format!(
+            "BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n",
+            event(&long, "Moved")
+        );
+        let report = store.import(again.as_bytes()).unwrap();
+        assert_eq!((report.added, report.updated), (0, 1));
+        assert_eq!(store.len(), 1);
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_not_kept() {
+        // A file where the folder should be: every save fails.
+        let dir = temp_dir("unsaved");
+        let blocker = dir.join("not-a-folder");
+        std::fs::write(&blocker, b"x").unwrap();
+        let mut store = Store::open(None);
+        store.dir = Some(blocker);
+        assert!(
+            store
+                .put(None, &draft("Lost", at(2026, 12, 7, 9, 0)), "Max")
+                .is_err()
+        );
+        assert_eq!(store.len(), 0);
+        let mut settings = store.settings.clone();
+        settings.twelve_hour = true;
+        assert!(store.set_settings(settings).is_err());
+        assert!(!store.settings.twelve_hour);
+        // An in-memory store holds one, then fails to delete it once saving breaks.
+        store.dir = None;
+        let id = store
+            .put(None, &draft("Kept", at(2026, 12, 7, 9, 0)), "Max")
+            .unwrap();
+        store.dir = Some(dir.join("not-a-folder"));
+        assert!(store.remove(id).is_err());
+        assert!(store.get(id).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_calendar_too_large_to_load_again_is_not_saved() {
+        let dir = temp_dir("full");
+        let mut store = Store::open(Some(dir.clone()));
+        let notes = "n".repeat(MAX_NOTES);
+        store.events = (1..=1100)
+            .map(|id| Event {
+                id,
+                description: notes.clone(),
+                ..Event::default()
+            })
+            .collect();
+        let refused = store.put(None, &draft("One more", at(2026, 12, 7, 9, 0)), "Max");
+        assert!(refused.unwrap_err().contains("full"));
+        assert_eq!(store.len(), 1100);
+        assert!(!dir.join(FILE).exists(), "nothing written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_set_aside_beside_earlier_copies() {
+        let dir = temp_dir("bad");
+        std::fs::write(dir.join(FILE), b"{ not json").unwrap();
+        std::fs::write(dir.join(format!("{FILE}.bad")), b"older").unwrap();
+        let mut store = Store::open(Some(dir.clone()));
+        assert!(
+            store
+                .problem
+                .as_deref()
+                .unwrap_or_default()
+                .contains(".bad-2")
+        );
+        assert_eq!(
+            std::fs::read(dir.join(format!("{FILE}.bad"))).unwrap(),
+            b"older"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(format!("{FILE}.bad-2"))).unwrap(),
+            b"{ not json"
+        );
+        assert!(
+            store
+                .put(None, &draft("New", at(2026, 12, 7, 9, 0)), "Max")
+                .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_is_saved_over_a_file_that_could_not_be_set_aside() {
+        let mut store = Store::open(None);
+        store.blocked = Some(String::from("blocked"));
+        assert!(
+            store
+                .put(None, &draft("x", at(2026, 12, 7, 9, 0)), "Max")
+                .is_err()
+        );
+        assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn a_deleted_meetings_dismissals_do_not_pass_to_the_next() {
+        let mut store = Store::open(None);
+        let start = at(2026, 12, 7, 10, 0);
+        let id = store.put(None, &draft("First", start), "Max").unwrap();
+        store.dismiss(id, start.date);
+        store.remove(id).unwrap();
+        let again = store.put(None, &draft("Second", start), "Max").unwrap();
+        assert_eq!(again, id, "the id is given again");
+        assert_eq!(store.due(at(2026, 12, 7, 9, 50)).len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_days_ahead_comes_due() {
+        let mut store = Store::open(None);
+        let mut plan = draft("Offsite", at(2026, 12, 10, 9, 0));
+        plan.reminder = None;
+        let id = store.put(None, &plan, "Max").unwrap();
+        store.events[0].reminder_minutes = Some(3 * 24 * 60);
+        let due = store.due(at(2026, 12, 7, 9, 0));
+        assert_eq!(due.len(), 1);
+        assert_eq!((due[0].id, due[0].minutes), (id, 3 * 24 * 60));
+    }
+
+    #[test]
+    fn the_invitation_gives_the_occurrence_chosen() {
+        let mut store = Store::open(None);
+        let id = store
+            .put(None, &draft("Weekly", at(2026, 12, 7, 9, 0)), "Max")
+            .unwrap();
+        let text = store
+            .invitation(id, Date::new(2026, 12, 14).unwrap())
+            .unwrap();
+        assert!(text.contains("December 14, 2026, 09:00 – 09:30"), "{text}");
+    }
+
     #[test]
     fn settings_out_of_range_are_put_back_in_range() {
         let settings = Settings {
@@ -743,7 +1077,9 @@ mod tests {
         let id = store
             .put(None, &draft("Sync", at(2026, 12, 9, 16, 0)), "Max")
             .unwrap();
-        let text = store.invitation(id).unwrap();
+        let text = store
+            .invitation(id, Date::new(2026, 12, 9).unwrap())
+            .unwrap();
         assert!(text.starts_with("Sync\nWednesday, December 9, 2026, 16:00 – 16:30 ("));
         assert!(text.lines().nth(1).is_some_and(|when| when.contains("UTC")));
         assert!(text.contains("Host: Max") && text.contains("With: Ada, Grace"));

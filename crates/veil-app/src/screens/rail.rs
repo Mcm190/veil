@@ -27,14 +27,14 @@ enum Page {
     Settings,
 }
 
-/// Draws the rail and goes where it was clicked. Call before the page's central panel.
-pub fn show(app: &mut VeilApp, ui: &mut egui::Ui) {
+/// Draws the rail and goes where it was clicked, with `due` reminders showing on Calendar.
+/// Call before the page's central panel.
+pub fn show(app: &mut VeilApp, ui: &mut egui::Ui, due: usize) {
     let here = match app.screen {
         Screen::Calendar => Page::Calendar,
         Screen::Connection(_) => Page::Settings,
         _ => Page::Calls,
     };
-    let due = app.calendar.due(crate::calendar::local_now()).len();
     let mut go = None;
     egui::Panel::left("veil-rail")
         .exact_size(WIDTH)

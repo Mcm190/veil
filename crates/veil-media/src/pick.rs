@@ -3,10 +3,12 @@
 //! Purpose: [`start`] opens the system's own file chooser: the Windows file dialog, the macOS
 //! open panel, the desktop portal on Linux, or the Storage Access Framework picker on Android.
 //! The interface calls [`poll`] each frame until it returns the [`Outcome`]. Used to import a
-//! LUT (FX-01).
+//! LUT (FX-01) and a calendar file (CAL-01).
 //!
 //! Invariants:
 //! - At most one chooser is open; [`start`] returns false while one is.
+//! - Each request names its owner, and [`poll`] hands an outcome only to that owner, so one
+//!   page never takes the file another page asked for. An outcome waits for its owner.
 //! - A chosen file is read here, at most `max` + 1 bytes, so an oversized file is detected
 //!   without reading all of it. The caller's parser decides what is too large.
 //! - Paths and file contents are never logged.
@@ -31,15 +33,19 @@ pub enum Outcome {
     Failed(String),
 }
 
-#[derive(Default)]
+/// Who asked for a file. Each owner has its own outcome slot.
+pub type Owner = &'static str;
+
 struct State {
-    open: bool,
-    done: Option<Outcome>,
+    /// The owner of the open chooser.
+    open: Option<Owner>,
+    /// Outcomes not yet taken, at most one per owner.
+    done: Vec<(Owner, Outcome)>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    open: false,
-    done: None,
+    open: None,
+    done: Vec::new(),
 });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -50,8 +56,10 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 
 fn finish(outcome: Outcome) {
     let mut s = state();
-    s.open = false;
-    s.done = Some(outcome);
+    if let Some(owner) = s.open.take() {
+        s.done.retain(|(o, _)| *o != owner);
+        s.done.push((owner, outcome));
+    }
 }
 
 /// Reads up to `max` + 1 bytes of `path`, named by its file name.
@@ -76,26 +84,32 @@ fn from_path(path: Option<std::path::PathBuf>, max: usize) -> Outcome {
     }
 }
 
-/// Opens a chooser for one file matching `pattern` (such as `*.cube`), described as `kind`.
-/// Returns false if a chooser is already open.
-pub fn start(title: &'static str, kind: &'static str, pattern: &'static str, max: usize) -> bool {
+/// Opens a chooser for one file matching `pattern` (such as `*.cube`), described as `kind`,
+/// on behalf of `owner`. Returns false if a chooser is already open.
+pub fn start(
+    owner: Owner,
+    title: &'static str,
+    kind: &'static str,
+    pattern: &'static str,
+    max: usize,
+) -> bool {
     {
         let mut s = state();
-        if s.open {
+        if s.open.is_some() {
             return false;
         }
-        s.open = true;
-        s.done = None;
+        s.open = Some(owner);
+        s.done.retain(|(o, _)| *o != owner);
     }
     open(title, kind, pattern, max);
     true
 }
 
-/// The outcome once the chooser has closed, once.
-pub fn poll() -> Option<Outcome> {
+/// `owner`'s outcome once its chooser has closed, once. Another owner's outcome stays.
+pub fn poll(owner: Owner) -> Option<Outcome> {
     // Read `open` on its own, so the lock is released before `finish` takes it again.
     #[cfg(target_os = "android")]
-    let open = state().open;
+    let open = state().open.is_some();
     #[cfg(target_os = "android")]
     if open && let Some(result) = crate::ffi::android::take_picked() {
         finish(match result {
@@ -103,7 +117,9 @@ pub fn poll() -> Option<Outcome> {
             None => Outcome::Cancelled,
         });
     }
-    state().done.take()
+    let mut s = state();
+    let index = s.done.iter().position(|(o, _)| *o == owner)?;
+    Some(s.done.remove(index).1)
 }
 
 #[cfg(windows)]
@@ -228,6 +244,16 @@ mod tests {
         assert_eq!(file_path("file:///bad%2"), None);
         assert_eq!(file_path("file:///bad%zz"), None);
         assert_eq!(file_path("file://host/x.cube"), None);
+    }
+
+    #[test]
+    fn an_outcome_goes_only_to_its_owner() {
+        // No chooser is opened here: `finish` stands in for the chooser closing.
+        state().open = Some("calendar");
+        finish(Outcome::Cancelled);
+        assert_eq!(poll("luts"), None, "another page never takes it");
+        assert_eq!(poll("calendar"), Some(Outcome::Cancelled));
+        assert_eq!(poll("calendar"), None, "once");
     }
 
     #[test]

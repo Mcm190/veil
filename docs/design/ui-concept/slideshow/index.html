@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veil redesign, every screen</title>
+<style>
+/* VOICE: calm product review, like a design crit on a big screen.
+   IDEA: a contact sheet in Veil's own night palette; the screens are the picture.
+   PICTURE: desktop and phone of one screen side by side, at the same height.
+   COLOUR and TYPE: Veil's page #17161C, surface #222129, accent #6E6AF0; Segoe UI as in the app.
+   LAYOUT: one slide per screen, a native sideways scroller, flow chips along the bottom. */
+:root{color-scheme:dark;--bg:#111015;--panel:#1B1A21;--ink:#F3F2F7;--muted:#A7A5B4;--line:#2E2D37;--accent:#6E6AF0;--link:#8683F5}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto}
+.deck{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;outline:none}
+.deck::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;scroll-snap-align:start;padding:22px clamp(16px,4vw,48px) 16px;display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px;overflow-y:auto}
+.meta{font-size:13px;color:var(--muted);display:flex;gap:10px;align-items:baseline}
+.meta b{color:var(--link);font-weight:600}
+h1,h2{margin:0;font-weight:600;line-height:1.1;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);margin-top:4px}
+.note{margin:6px 0 0;color:var(--muted);max-width:70ch}
+.shots{--h:min(calc(100dvh - 250px),calc((100vw - 2*clamp(16px,4vw,48px) - 28px)/2.07));display:flex;gap:28px;align-items:flex-start;justify-content:center}
+.shots.solo{--h:min(calc(100dvh - 250px),calc((100vw - 2*clamp(16px,4vw,48px))/1.6))}
+figure{margin:0;display:grid;gap:8px;justify-items:center}
+figure img{height:var(--h);width:auto;display:block;border-radius:12px;border:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.45);background:#17161C}
+.desk img{aspect-ratio:1280/800}.phone img{aspect-ratio:390/844;border-radius:22px}
+figcaption{font-size:13px;color:var(--muted)}
+.cover{align-content:center;justify-items:start;max-width:1100px;margin:0 auto;width:100%}
+.cover h1{font-size:clamp(36px,6vw,56px);line-height:1.05}
+.cover p{color:var(--muted);max-width:62ch;margin:14px 0 0;font-size:17px}
+.facts{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.facts span{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px;font-size:15px}
+.facts b{font-size:22px;display:block}
+.flows{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
+.flows a,.chips a{color:var(--ink);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:14px;white-space:nowrap}
+.flows a:hover,.chips a:hover{border-color:var(--link)}
+.rules{margin:26px 0 0;padding:0;list-style:none;display:grid;gap:6px;color:var(--muted);font-size:15px}
+.rules li::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:10px;vertical-align:middle}
+footer{display:flex;align-items:center;gap:12px;padding:10px clamp(12px,3vw,40px);border-top:1px solid var(--line);background:var(--panel)}
+.chips{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:thin;padding:2px}
+.chips a{flex:none;padding:6px 12px;font-size:13px}
+.chips a.on{background:var(--accent);border-color:var(--accent)}
+footer button{flex:none;width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:#2E2D37;color:var(--ink);font-size:18px;cursor:pointer}
+footer button:hover{border-color:var(--link)}
+button:focus-visible,a:focus-visible,.deck:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.count{flex:none;font-size:14px;color:var(--muted);min-width:64px;text-align:center;font-variant-numeric:tabular-nums}
+@media (max-width:760px){
+  .shots,.shots.solo{flex-direction:column;align-items:center}
+  .desk img{width:100%;height:auto}
+  .phone img{height:min(70dvh,640px);width:auto}
+  .slide{padding-bottom:28px}
+  .count{min-width:48px}
+}
+@media (prefers-reduced-motion:reduce){.deck{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<main class="deck" id="deck" tabindex="0" aria-label="Slides">
+  <section class="slide" id="s-0" aria-label="Cover">
+    <div class="cover">
+      <div class="meta"><b>Veil</b><span>Whole-UI concept · December 2026</span></div>
+      <h1>The Veil redesign, every screen</h1>
+      <p>Each slide is one screen: the desktop at 1280 × 800 beside the phone at 390 × 844, in Veil's own palette. Use the arrow keys, or the flows along the bottom.</p>
+      <div class="facts">
+        <span><b id="n-screens"></b>screens</span>
+        <span><b id="n-flows"></b>flows</span>
+        <span><b>2</b>sizes, drawn for each</span>
+      </div>
+      <ul class="rules">
+        <li>One accent action per screen; short labels; no permanent rails, badges or banners.</li>
+        <li>Restrained corners: 16 on panels, 12 on rows and tiles, 10 on buttons and fields.</li>
+        <li>On the phone the main action sits at the bottom and panels are bottom sheets.</li>
+      </ul>
+      <nav class="flows" id="flows" aria-label="Flows"></nav>
+    </div>
+  </section>
+</main>
+<footer>
+  <button id="prev" aria-label="Previous slide">&#8249;</button>
+  <nav class="chips" id="chips" aria-label="Jump to a flow"></nav>
+  <span class="count" id="count" aria-live="polite">1 / 1</span>
+  <button id="next" aria-label="Next slide">&#8250;</button>
+</footer>
+<script src="slides.js"></script>
+<script>
+{
+  const SLIDES = window.VEIL_SLIDES || [];
+  document.getElementById('n-screens').textContent = SLIDES.length;
+  document.getElementById('n-flows').textContent = new Set(SLIDES.map(s => s.flow)).size;
+  const deck = document.getElementById('deck');
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const shot = (src, cls, label) => {
+    const f = make('figure', cls), img = make('img');
+    img.src = src; img.alt = label; img.loading = 'lazy'; img.decoding = 'async';
+    f.append(img, make('figcaption', null, label));
+    return f;
+  };
+  const firstOf = {};
+  SLIDES.forEach((s, i) => {
+    const n = i + 1, sec = make('section', 'slide');
+    sec.id = 's-' + n;
+    sec.setAttribute('aria-label', s.title);
+    if (!(s.flow in firstOf)) firstOf[s.flow] = n;
+    const head = make('header'), meta = make('div', 'meta');
+    meta.append(make('b', null, s.flow), make('span', null, n + ' of ' + SLIDES.length));
+    head.append(meta, make('h2', null, s.title), make('p', 'note', s.note));
+    const shots = make('div', 'shots' + (s.m && s.d ? '' : ' solo'));
+    if (s.d) shots.append(shot(s.d, 'desk', s.m ? 'Desktop' : 'Desktop only'));
+    if (s.m) shots.append(shot(s.m, 'phone', 'Phone'));
+    sec.append(head, shots);
+    deck.append(sec);
+  });
+  const slides = [...deck.querySelectorAll('.slide')];
+  const chips = document.getElementById('chips'), flows = document.getElementById('flows');
+  for (const [flow, n] of Object.entries(firstOf)) {
+    for (const host of [chips, flows]) {
+      const a = make('a', null, flow);
+      a.href = '#s-' + n; a.dataset.flow = flow;
+      a.addEventListener('click', e => { e.preventDefault(); go(n); });
+      host.append(a);
+    }
+  }
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let cur = 0;
+  const go = (i, instant) => {
+    cur = Math.max(0, Math.min(slides.length - 1, i));
+    deck.scrollTo({ left: cur * deck.clientWidth, behavior: instant || reduce ? 'auto' : 'smooth' });
+    mark();
+  };
+  const mark = () => {
+    document.getElementById('count').textContent = (cur + 1) + ' / ' + slides.length;
+    const flow = cur ? SLIDES[cur - 1].flow : null;
+    for (const a of chips.children) {
+      const on = a.dataset.flow === flow;
+      a.classList.toggle('on', on);
+      if (on) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    try { history.replaceState(null, '', '#s-' + cur); } catch (e) { /* the frame may refuse */ }
+  };
+  let ticking = false;
+  deck.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const i = Math.round(deck.scrollLeft / deck.clientWidth);
+      if (i !== cur) { cur = i; mark(); }
+    });
+  });
+  document.getElementById('prev').addEventListener('click', () => go(cur - 1));
+  document.getElementById('next').addEventListener('click', () => go(cur + 1));
+  document.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const k = e.key;
+    if (k === 'ArrowRight' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { e.preventDefault(); go(cur + 1); }
+    else if (k === 'ArrowLeft' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { e.preventDefault(); go(cur - 1); }
+    else if (k === 'Home') { e.preventDefault(); go(0); }
+    else if (k === 'End') { e.preventDefault(); go(slides.length - 1); }
+  });
+  const fromHash = () => { const m = /^#s-(\d+)$/.exec(location.hash); return m ? +m[1] : 0; };
+  addEventListener('hashchange', () => go(fromHash()));
+  addEventListener('resize', () => go(cur, true));
+  go(fromHash(), true);
+  deck.focus({ preventScroll: true });
+}
+</script>
+</body>
+</html>

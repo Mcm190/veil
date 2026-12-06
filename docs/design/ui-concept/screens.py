@@ -13,10 +13,24 @@ PEOPLE = [("AM", "Alex Morgan (You)", "#A83E6C", True), ("AO", "Amara Okafor", "
           ("SP", "Sam Patel", "#5E8A2E", False)]
 
 
-def up_next_line(label="Design review · 10:30"):
-    """The quiet meeting line above the setup chip. Shown only when a meeting is due today."""
-    return [icon(566, 650, "cal", 14, MUTED), text(588, 646, label, 14, 400, MUTED),
-            icon(588 + len(label) * 6.1 + 8, 650, "chev", 10, MUTED)]
+TODAY = [("10:30", "Design review"), ("14:00", "Pairing on CAL-01"), ("16:00", "Demo dry run")]
+
+
+def up_next(rows=TODAY):
+    """Today's next meetings (at most 3) as quiet rows, and Calendar, which opens the calendar.
+
+    With no meetings left today only the Calendar link shows.
+    """
+    x, w, y = 480, 320, 572
+    out = [text(x, y, "TODAY" if rows else "NO MORE MEETINGS TODAY", 12, 600, MUTED),
+           text(x + w - 96, y - 1, "Calendar", 13, 400, LINK, 80, "right"),
+           icon(x + w - 12, y + 3, "chev", 10, LINK)]
+    for i, (at, title) in enumerate(rows[:3]):
+        ry = y + 22 + i * 30
+        out += [rect(x - 8, ry, w + 16, 28, TILE if i == 0 else PAGE, 6, name=f"Today {title}"),
+                text(x, ry + 5, at, 14, 600, TEXT if i == 0 else MUTED),
+                text(x + 56, ry + 5, title, 14, 400, TEXT if i == 0 else MUTED)]
+    return out
 
 
 # Home's main group sits lower, so the space above it and below it to the meeting line match.
@@ -25,7 +39,7 @@ LOGO_Y = 120 + DY  # where the scripts place the real logo
 
 
 def home(meeting=None):
-    """Home: one column, one primary action. `meeting` replaces the up-next line (None: default)."""
+    """Home: one column, one primary action. `meeting` replaces today's list (None: default)."""
     kids = [*round_button(1236, 44, 40, "settings", RAISED, MUTED, 16, "Settings"),
             rect(592, LOGO_Y, 96, 96, PAGE, name="Logo slot"),
             text(480, 244 + DY, "Sam", 24, 600, TEXT, 320, "center"),
@@ -35,7 +49,7 @@ def home(meeting=None):
             *round_button(774, 398 + DY, 36, "arrow", ACCENT, TEXT, 14, "Join"),
             icon(560, 452 + DY, "wifi", 14, LINK),
             text(582, 448 + DY, "Find nearby calls", 14, 400, LINK)]
-    kids += up_next_line() if meeting is None else meeting
+    kids += up_next() if meeting is None else meeting
     kids += [rect(510, 720, 260, 36, SURFACE, 18, LINE, "Setup chip"),
              circle(530, 734, 8, SPEAK, "Ready dot"),
              text(546, 728, "Default · Internet + local", 13, 400, MUTED),

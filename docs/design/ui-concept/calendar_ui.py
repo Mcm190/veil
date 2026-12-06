@@ -1,6 +1,6 @@
 """The calendar (CAL-01) on the whole-UI concept: Home's quiet line, then sheets.
 
-Usage: python calendar_ui.py <veil-256.png> <out.json> [home-based frame ids x5]
+Usage: python calendar_ui.py <veil-256.png> <out.json> [ids of frames 1, 2, 4, 5]
 Then: figcraft-cli run out.json --out calendar-ui.figcraft
 Frame ids for the logo come from a dry run without them, as in ui_concept.py.
 Rules: no rail, badge or standing banner; one accent action per screen; actions at the bottom.
@@ -13,7 +13,7 @@ from kit import (ACCENT, DANGER, LINE, LINK, MUTED, RAISED, SPEAK, SURFACE, TEXT
 from screens import LOGO_Y, H, W, call_view, home, prejoin
 
 LOGO, OUT = sys.argv[1], sys.argv[2]
-LOGO_IN = [int(i) for i in sys.argv[3:8]]
+LOGO_IN = [int(i) for i in sys.argv[3:7]]  # frames 1, 2, 4 and 5 (3 is a page)
 STEP = 1400
 steps = []
 SX, SW = 400, 480  # every sheet: centred, 480 wide
@@ -41,47 +41,84 @@ def over_home(layers):
     return home() + layers
 
 
-# 1. Home: a meeting today shows as one quiet line; it opens Meetings.
-frame(steps, "1 Home · up next", 0, home(), W, H)
+# 1. Home: today's next meetings as quiet rows; Calendar opens the calendar.
+frame(steps, "1 Home · today", 0, home(), W, H)
 
-# 2. Under 5 minutes to go: the same place becomes a capsule with one action.
+# 2. Under 5 minutes to go: the first row becomes a capsule with one action.
 cx, cw = 640 - 210, 420
-soon = [rect(cx, 636, cw, 44, "#2B2A45", 22, "#4A47A0", "Soon capsule"),
-        circle(cx + 20, 654, 8, ACCENT, "Live dot"),
-        text(cx + 38, 647, "Design review starts in 4 min", 14, 600, TEXT),
-        *pill(cx + cw - 120, 642, 76, 32, "Start", ACCENT, size=13),
-        icon(cx + cw - 32, 653, "close", 11, MUTED)]
+soon = [text(480, 560, "TODAY", 12, 600, MUTED),
+        text(704, 559, "Calendar", 13, 400, LINK, 80, "right"),
+        icon(788, 563, "chev", 10, LINK),
+        rect(cx, 582, cw, 44, "#2B2A45", 22, "#4A47A0", "Soon capsule"),
+        circle(cx + 20, 600, 8, ACCENT, "Live dot"),
+        text(cx + 38, 593, "Design review starts in 4 min", 14, 600, TEXT),
+        *pill(cx + cw - 120, 588, 76, 32, "Start", ACCENT, size=13),
+        icon(cx + cw - 32, 599, "close", 11, MUTED)]
+for i, (at, title) in enumerate([("14:00", "Pairing on CAL-01"), ("16:00", "Demo dry run")]):
+    soon += [text(480, 640 + i * 30, at, 14, 600, MUTED), text(536, 640 + i * 30, title, 14, 400, MUTED)]
 frame(steps, "2 Home · starting soon", STEP, home(soon), W, H)
 
-# 3. Meetings: an agenda, not a grid. + is the one accent; Import is a quiet link.
-y0, sh = 56, 688
-kids = over_home(sheet(y0, sh, "Meetings", add=True))
-agenda = [("Today", [("10:30", "Design review", "You host", ACCENT),
-                     ("14:00", "Pairing on CAL-01", "From Ada", SPEAK)]),
-          ("Tomorrow", [("09:00", "Standup", "You host · every weekday", ACCENT)]),
-          ("Tue 8 Dec", [("10:00", "Planning with Grace", "From Grace", SPEAK),
-                         ("16:00", "Demo dry run", "You host", ACCENT)])]
-y = y0 + 96
-for day, rows in agenda:
-    kids.append(text(SX + 28, y, day.upper(), 12, 600, MUTED))
-    y += 26
-    for i, (t, title, sub, dot) in enumerate(rows):
-        first = (day, i) == ("Today", 0)
-        kids += [rect(SX + 16, y, SW - 32, 60, RAISED if first else TILE, 16, name=f"Row {title}"),
-                 text(SX + 34, y + 19, t, 15, 600, TEXT),
-                 circle(SX + 96, y + 26, 8, dot, "Who hosts"),
-                 text(SX + 116, y + 10, title, 15, 600, TEXT),
-                 text(SX + 116, y + 32, sub, 13, 400, MUTED),
-                 icon(SX + SW - 46, y + 23, "chev", 11, MUTED)]
-        y += 66
-    y += 12
-kids += [rect(SX + 24, y0 + sh - 64, SW - 48, 1, LINE, name="Separator"),
-         text(SX + 28, y0 + sh - 42, "Import .ics", 14, 400, LINK),
-         text(SX + SW - 248, y0 + sh - 42, "Plans only. No invites kept.", 13, 400, MUTED, 220,
-              "right")]
-frame(steps, "3 Meetings", 2 * STEP, kids, W, H)
+# 3. Calendar: a month to pick a day, the day's hours to book into. New meeting is the accent.
+kids = [icon(28, 30, "", 14, MUTED), text(48, 26, "Home", 14, 400, MUTED),
+        text(64, 64, "Calendar", 30, 600, TEXT),
+        text(888, 74, "Import .ics", 14, 400, LINK, 140, "right"),
+        *pill(1056, 62, 160, 44, "New meeting", ACCENT, glyph="plus")]
+# Month: Monday first; December 2026 starts on a Tuesday.
+mx, my, cell = 64, 140, 48
+kids += [text(mx, my, "December 2026", 17, 600, TEXT),
+         icon(mx + 7 * cell - 56, my + 5, "", 12, MUTED),
+         icon(mx + 7 * cell - 24, my + 5, "chev", 12, MUTED)]
+for i, d in enumerate("MTWTFSS"):
+    kids.append(text(mx + i * cell, my + 40, d, 12, 600, MUTED, cell, "center"))
+busy = {1, 3, 6, 7, 8, 9, 10, 14, 15, 16, 17, 21, 22}
+for n in range(35):
+    day = n  # 0 is Mon 30 Nov
+    x, y = mx + (n % 7) * cell, my + 66 + (n // 7) * 44
+    num, inside = (30, False) if day == 0 else ((day, True) if day <= 31 else (day - 31, False))
+    if inside and num == 8:
+        kids.append(rect(x + 6, y, cell - 12, 36, ACCENT, 10, name="Selected day"))
+    elif inside and num == 6:
+        kids.append(rect(x + 6, y, cell - 12, 36, TILE, 10, LINE, "Today"))
+    colour = TEXT if inside else LINE
+    kids.append(text(x, y + 8, str(num), 14, 600 if num in (6, 8) and inside else 400, colour, cell,
+                     "center"))
+    if inside and num in busy and num != 8:
+        kids.append(circle(x + cell / 2 - 2, y + 30, 4, MUTED, "Has meetings"))
+kids += [rect(mx, 432, 7 * cell, 1, LINE, name="Separator"),
+         text(mx, 452, "COMING UP", 12, 600, MUTED)]
+for i, (when, title, dot) in enumerate([("Today 10:30", "Design review", ACCENT),
+                                        ("Today 14:00", "Pairing on CAL-01", SPEAK),
+                                        ("Mon 09:00", "Standup", ACCENT)]):
+    y = 478 + i * 52
+    kids += [circle(mx, y + 8, 8, dot, "Who hosts"), text(mx + 18, y, title, 14, 600, TEXT),
+             text(mx + 18, y + 20, when, 13, 400, MUTED)]
+# The day: hours down the side, meetings as blocks, a free slot offers to book.
+dx, dw, top, hh, start = 448, 768, 184, 54, 8
+kids.append(text(dx, 140, "Tuesday 8 December", 20, 600, TEXT))
+for i, hour in enumerate(range(start, start + 11)):
+    y = top + i * hh
+    kids += [text(dx, y - 8, f"{hour:02d}:00", 12, 400, MUTED),
+             rect(dx + 56, y, dw - 56, 1, LINE, name="Hour line")]
+blocks = [(9, 0, 15, "Standup", "You host · every weekday", ACCENT),
+          (10, 0, 60, "Planning with Grace", "From Grace", SPEAK),
+          (16, 0, 45, "Demo dry run", "You host", ACCENT)]
+for hour, minute, length, title, sub, dot in blocks:
+    y = top + (hour - start + minute / 60) * hh
+    h = max(length / 60 * hh - 4, 22)
+    kids += [rect(dx + 64, y + 2, dw - 72, h, TILE, 8, name=f"Block {title}"),
+             rect(dx + 64, y + 2, 3, h, dot, 0, name="Who hosts")]
+    if h >= 40:
+        kids += [text(dx + 78, y + 8, title, 14, 600, TEXT), text(dx + 78, y + 28, sub, 12, 400, MUTED)]
+    else:
+        kids.append(text(dx + 78, y + 4, f"{title}  ·  {sub}", 12, 600, TEXT))
+ghost = rect(dx + 64, top + (13 - start) * hh + 2, dw - 72, hh - 4, "#1F1E26", 8, ACCENT, "Free slot")
+ghost["props"].update(dashes=[6, 4])
+kids += [ghost, icon(dx + 80, top + (13 - start) * hh + 20, "plus", 12, LINK),
+         text(dx + 100, top + (13 - start) * hh + 16, "Book 13:00", 14, 400, LINK)]
+frame(steps, "3 Calendar", 2 * STEP, kids, W, H)
 
 # 4. New meeting: five fields with defaults; notes folded; Cancel and Save at the bottom.
+y0, sh = 56, 688  # the tall sheet
 kids = over_home(sheet(y0, sh, "New meeting"))
 fx, fw = SX + 28, SW - 56
 
@@ -144,10 +181,10 @@ chip = [rect(290, 18, 268, 28, TILE, 14, LINE, "Next meeting chip"),
 frame(steps, "7 In a call · next meeting", 6 * STEP, call_view(header=chip), W, H)
 
 # 0. Notes: the flow and the rules, on one board.
-notes = [("Where it lives", "No rail and no page. Home shows one quiet line only when a meeting is "
-          "due today; it opens the Meetings sheet. Under 5 minutes it becomes a capsule with Start."),
-         ("Meetings", "An agenda by day, not a grid. The + is the one accent. Import .ics is a "
-          "quiet link. A dot says who hosts: accent for you, green for others."),
+notes = [("Where it lives", "No rail. Home shows today's meetings as quiet rows under the main "
+          "actions. Under 5 minutes the first becomes a capsule with Start."),
+         ("Calendar", "Home lists today's next three meetings; Calendar opens a page with the month "
+          "and the chosen day by the hour. Click a free hour to book it, or New meeting."),
          ("New meeting", "Five fields with defaults (1 h, 5 min reminder). Length is segmented. "
           "Notes are folded away. Cancel and Save sit at the bottom, in thumb reach."),
          ("Details", "Start call is the one primary action and opens the usual pre-join. Copy "
@@ -167,7 +204,7 @@ for head, body in notes:
     y += 102
 frame(steps, "0 Notes", -STEP, kids, W, H)
 
-# The real logo in frames 1 to 5, just above its slot (index 3), so a sheet's scrim covers it.
+# The real logo in the Home-based frames, just above its slot (index 3), so a sheet's scrim covers it.
 for fid in LOGO_IN:
     steps.append({"command": "image.place", "params": {
         "path": LOGO, "parent": fid, "x": 592, "y": LOGO_Y, "width": 96, "height": 96,

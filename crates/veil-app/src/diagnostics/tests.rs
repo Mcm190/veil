@@ -189,3 +189,12 @@ fn a_missing_way_in_heads_the_report_only_when_nothing_else_failed() {
     );
     assert!(Problem::NoWayIn.way_in() && !Problem::Other.way_in());
 }
+
+#[test]
+fn a_capture_problem_outranks_a_missing_way_in() {
+    let mut snapshot = example();
+    snapshot.report.set(Step::WayIn, State::Failed(Problem::NoWayIn));
+    assert_eq!(snapshot.problem(), Some(Problem::NoWayIn));
+    snapshot.camera = Capture::PermissionDenied;
+    assert_eq!(snapshot.problem(), Some(Problem::PermissionDenied));
+}

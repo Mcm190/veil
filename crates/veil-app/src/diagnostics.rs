@@ -58,7 +58,7 @@ impl Problem {
             Self::Overloaded => "The call could not keep up",
             Self::Settings => "Connection choices cannot be used together",
             Self::NoWayIn => "No way in for guests outside",
-            Self::Ipv6Only => "Only guests with IPv6 can join",
+            Self::Ipv6Only => "Guests without IPv6 cannot join",
             Self::NetworkDenied => "Network access denied by the system",
             Self::Other => "The call stopped before this step completed",
         }
@@ -331,7 +331,9 @@ pub struct Include {
 
 impl Snapshot {
     pub fn problem(&self) -> Option<Problem> {
-        self.report.problem.or_else(|| {
+        // A capture problem says more than a missing Way in, which the host may have chosen.
+        let found = self.report.problem.filter(|p| !p.way_in());
+        found.or_else(|| {
             if [self.camera, self.microphone].contains(&Capture::PermissionDenied) {
                 Some(Problem::PermissionDenied)
             } else if [self.camera, self.microphone].contains(&Capture::Unavailable) {
@@ -340,6 +342,7 @@ impl Snapshot {
                 None
             }
         })
+        .or(self.report.problem)
     }
     pub fn media_label(&self) -> &'static str {
         if self.peers.is_empty() {

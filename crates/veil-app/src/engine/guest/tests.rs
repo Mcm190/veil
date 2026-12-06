@@ -218,8 +218,14 @@ fn an_invite_with_only_private_addresses_reaches_nobody_outside() {
     );
     let v6_relay = [addr("[2a00:23c5::1]:5000"), lan_relay[0]];
     assert!(
-        !none_reachable(&[lan, v6], &v6_relay, false),
-        "the relay has a public address"
+        none_reachable(&[lan, v6], &v6_relay, false),
+        "the host's own rendezvous on IPv6 is no use without IPv6"
+    );
+    assert!(!none_reachable(&[lan, v6], &v6_relay, true), "with IPv6 it is");
+    let v4_relay = [addr("20.162.27.20:4433")];
+    assert!(
+        !none_reachable(&[lan, v6], &v4_relay, false),
+        "a public relay"
     );
 }
 

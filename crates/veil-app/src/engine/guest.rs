@@ -521,13 +521,13 @@ async fn wait_for_leave(commands: &mut UnboundedReceiver<Command>) {
 
 /// Whether no invite address can be reached from this device's network: each is private,
 /// loopback or link local, or IPv6 while this device has no public IPv6 address (`have_v6`),
-/// and the invite's relay has no public address either.
+/// and the same holds for the invite's relay addresses.
 fn none_reachable(addrs: &[SocketAddr], relay: &[SocketAddr], have_v6: bool) -> bool {
-    let direct = addrs.iter().any(|a| {
+    let usable = |a: &SocketAddr| {
         let ip = a.ip().to_canonical();
         invites::is_public(ip) && (ip.is_ipv4() || have_v6)
-    });
-    !direct && !relay.iter().any(|a| invites::is_public(a.ip()))
+    };
+    !addrs.iter().any(usable) && !relay.iter().any(usable)
 }
 
 /// What a guest is told when joining fails. `nothing_reachable`: see [`none_reachable`].

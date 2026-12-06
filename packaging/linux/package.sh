@@ -5,12 +5,13 @@
 #                                             updates itself (crates/veil-app/src/update/)
 #   $DIST/veil-<version>-linux-x64.deb        Debian, Ubuntu, Mint, ...
 #   $DIST/veil-<version>-linux-x64.rpm        Fedora, openSUSE, RHEL, ...
+#   $DIST/veil-<version>-linux-x64.pkg.tar.zst  Arch, CachyOS, EndeavourOS, Manjaro, ...
 #   $DIST/veil-<version>-linux-x64.tar.gz     veil-app, veil-node, veil-probe and the licences
 #
 # Build on an old distribution (CI: Ubuntu 24.04, glibc 2.39) so the programs run on newer
 # ones. The approach follows ArtCraft's packaging/linux/package.sh.
 #
-# Needs: cargo, nfpm (deb, rpm), appimagetool and the AppImage runtime. In CI these are
+# Needs: cargo, nfpm (deb, rpm, Arch), appimagetool and the AppImage runtime. In CI these are
 # downloaded at pinned versions and checked by SHA-256; locally set NFPM, APPIMAGETOOL and
 # APPIMAGE_RUNTIME, or have nfpm and appimagetool on PATH (the runtime is then fetched).
 #
@@ -66,13 +67,14 @@ if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop"
 fi
 
-# ---- deb and rpm -------------------------------------------------------------------------------
+# ---- deb, rpm and Arch -------------------------------------------------------------------------
 NFPM="${NFPM:-nfpm}"
 export VERSION NFPM_ARCH=amd64
 sed "s|\${STAGE}|$STAGE|g" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
 for fmt in deb rpm; do
   (cd "$ROOT" && "$NFPM" package -f "$WORK/nfpm.yaml" -p "$fmt" -t "$DIST/$BASENAME.$fmt")
 done
+(cd "$ROOT" && "$NFPM" package -f "$WORK/nfpm.yaml" -p archlinux -t "$DIST/$BASENAME.pkg.tar.zst")
 
 # ---- tar.gz ------------------------------------------------------------------------------------
 TAR_DIR="$WORK/$BASENAME"

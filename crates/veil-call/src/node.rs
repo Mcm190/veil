@@ -85,7 +85,8 @@ pub struct CallNode {
     /// Why the rendezvous turned this node away, when it answered with a refusal.
     refusal: Option<Refusal>,
     helper_issue: Option<HelperIssue>,
-    /// The joiner's chosen rendezvous had no room for this call, so it uses the invite's.
+    /// The joiner's chosen rendezvous had no room for this call, so its presence moved to the
+    /// invite's. Registration there may still be pending: see [`Self::fell_back_to_invite_rendezvous`].
     fell_back: bool,
     relay_only: bool,
     consent: Arc<Consent>,
@@ -173,8 +174,8 @@ impl CallNode {
             );
             if let Some(other) = fallback.filter(|other| no_room && other.key != server.key) {
                 started = start(other).await;
-                // Only a registration that worked counts, so the log never claims a fallback
-                // the invite's node refused.
+                // A refusal leaves no presence, so it never counts. An unreachable node gives a
+                // presence that keeps retrying; the accessor checks it is registered.
                 fell_back = started.is_ok();
             }
             match started {
@@ -264,9 +265,17 @@ impl CallNode {
         .await
     }
 
-    /// Whether this joiner's chosen rendezvous had no room for the call, so it registered on
-    /// the invite's instead ([`Self::for_invite_preferring`]).
+    /// Whether this joiner's chosen rendezvous had no room for the call, so it is registered on
+    /// the invite's instead ([`Self::for_invite_preferring`]). Read live: false while the
+    /// invite's node is still unreachable, true once a background retry registers there.
     pub fn fell_back_to_invite_rendezvous(&self) -> bool {
+        self.fell_back && self.has_rendezvous()
+    }
+
+    /// Whether this joiner moved its presence to the invite's rendezvous, registered there or
+    /// not yet. Unlike [`Self::fell_back_to_invite_rendezvous`], a node that did not answer
+    /// still counts, since the presence keeps retrying it.
+    pub fn tried_invite_rendezvous(&self) -> bool {
         self.fell_back
     }
 

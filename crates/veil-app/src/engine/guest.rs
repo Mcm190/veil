@@ -158,6 +158,10 @@ pub async fn run(
         crate::note!(
             "rendezvous: yours has no room for this call; using the host's from the invite"
         );
+    } else if call.tried_invite_rendezvous() {
+        crate::note!(
+            "rendezvous: yours has no room for this call; the host's from the invite did not answer, still trying"
+        );
     } else if rendezvous.is_some()
         && call.rendezvous_refusal() == Some(veil_rendezvous::Refusal::UnknownRoom)
     {

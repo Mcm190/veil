@@ -9,8 +9,9 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
 - **A guest with their own rendezvous set can be reached by the other guests.** A guest who
   chose a rendezvous in Settings registered there even when the host's call was on another
   node, the host's own rendezvous included. That node refused with "unknown room", the guest
-  stayed on no rendezvous, and no other guest could reach them. Now such a guest registers
-  on the rendezvous in the invite instead, and veil.log says so. With Hide my address on, the
+  stayed on no rendezvous, and no other guest could reach them. Now such a guest tries the
+  rendezvous in the invite instead. veil.log says it is in use only once the guest has
+  registered there, and says when that node has not answered yet. With Hide my address on, the
   chosen rendezvous is kept, since the invite's would see your address, and veil.log says
   other guests cannot reach you.
 - **The Default connection setup stays blank.** Saving a server, address or port while

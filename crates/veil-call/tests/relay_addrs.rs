@@ -115,3 +115,46 @@ async fn a_joiner_whose_own_rendezvous_has_no_room_uses_the_invites() {
         Some(veil_rendezvous::Refusal::UnknownRoom)
     );
 }
+
+/// As above, but the invite's rendezvous never answers: the joiner keeps retrying it in the
+/// background, and does not report a fallback it has not registered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fallback_that_never_registers_is_not_reported_as_used() {
+    let server = RendezvousServer::new(Node::bind(&Identity::generate(), localhost()).unwrap());
+    let chosen = NodeAddr {
+        key: server.id(),
+        addr: server.local_addr().unwrap(),
+    };
+    tokio::spawn(server.run());
+    // Bound and never read, so the invite's rendezvous gets no answer and no error.
+    let silent = UdpSocket::bind(localhost()).unwrap();
+
+    let identity = Identity::generate();
+    let node = Node::bind(&identity, localhost()).unwrap();
+    let host_addr = node.local_addr().unwrap();
+    let (host, _events) = HostHandle::start(&identity, ROOM).unwrap();
+    let _call = CallNode::start(&identity, node, ROOM, None, host.clone()).await;
+    let relay = RelayAddrs {
+        key: Identity::generate().public(),
+        addrs: vec![silent.local_addr().unwrap()],
+    };
+    let link = host
+        .invite(
+            vec![host_addr.to_string()],
+            Some(relay.to_string()),
+            now() + 600,
+        )
+        .await
+        .unwrap();
+    let invite = Invite::from_link(&link, now()).unwrap();
+
+    let guest = Identity::generate();
+    let node = Node::bind(&guest, localhost()).unwrap();
+    let joining = CallNode::for_invite_preferring(&guest, node, &invite, chosen);
+    let joined = tokio::time::timeout(Duration::from_secs(60), joining)
+        .await
+        .expect("the silent rendezvous held up the join");
+    assert!(joined.tried_invite_rendezvous());
+    assert!(!joined.has_rendezvous());
+    assert!(!joined.fell_back_to_invite_rendezvous());
+}

@@ -242,7 +242,7 @@ impl Engine {
                 report.ended = true;
                 if report.end.is_none() {
                     report.end = Some(if left { End::Left } else { End::Failed });
-                    if !left && report.problem.is_none() {
+                    if !left && report.problem.is_none_or(Problem::way_in) {
                         report.problem = Some(Problem::Other);
                     }
                 }

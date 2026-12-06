@@ -19,7 +19,6 @@ use veil_call::host::{Choice, HandoverFailure};
 use veil_call::{CallNode, HostEvent, HostHandle, RelayAddrs};
 use veil_net::NodeAddr;
 use veil_net::family::is_global_v6;
-use veil_portmap::Failure;
 use veil_security::PublicId;
 
 use super::apart::{OwnRoom, Unregistered};
@@ -32,7 +31,7 @@ use crate::engine::helper_evidence::HelperWatch;
 use crate::engine::pinhole::V6Port;
 use crate::engine::plan::{NetConfig, advertised, lan_ip};
 use crate::engine::reach::Reachability;
-use crate::engine::router::{Event, PortStatus, Router, guide};
+use crate::engine::router::{Event, PortStatus, Router};
 use crate::engine::session::Session;
 use crate::engine::view::{Knocker, Shared};
 use crate::engine::way_in;
@@ -121,24 +120,19 @@ impl Hosting {
             local_only: self.config.local_only,
             public_rendezvous: self.configured.is_some(),
             by_hand: !self.config.advertise.is_empty(),
+            open_port: self.config.open_port,
             port_opened: self.ports.call_opened(),
             v6: self
                 .addrs
                 .iter()
                 .any(|a| matches!(a.ip(), IpAddr::V6(ip) if is_global_v6(ip))),
             pinhole_opened: self.v6_opened,
+            checking: matches!(self.reach.shown(), Reachable::Checking),
             checked: matches!(self.reach.shown(), Reachable::Yes(_)),
         };
-        let state = way_in::way_in(&inputs, || match self.ports.call_guide() {
-            Some(guide) => guide.to_string(),
-            None => {
-                let lan = match lan_ip() {
-                    Some(IpAddr::V4(ip)) => Some(ip),
-                    _ => None,
-                };
-                guide(&Failure::Unavailable(Vec::new()), self.port, lan)
-            }
-        });
+        // With port opening on, the router was asked, so a port that did not open has a guide.
+        let guide = || self.ports.call_guide().unwrap_or_default().to_string();
+        let state = way_in::way_in(&inputs, guide);
         self.shared
             .diagnose(|d| d.set(Step::WayIn, way_in::evidence(&state)));
         self.shared.update(|view| view.way_in = state);

@@ -57,8 +57,8 @@ impl Problem {
             Self::DeviceUnavailable => "Capture device unavailable",
             Self::Overloaded => "The call could not keep up",
             Self::Settings => "Connection choices cannot be used together",
-            Self::NoWayIn => "None found",
-            Self::Ipv6Only => "IPv6 only",
+            Self::NoWayIn => "No way in for guests outside",
+            Self::Ipv6Only => "Only guests with IPv6 can join",
             Self::NetworkDenied => "Network access denied by the system",
             Self::Other => "The call stopped before this step completed",
         }
@@ -109,12 +109,16 @@ impl Problem {
                 "Check the system's network permissions and firewall policy for Veil."
             }
             Self::NoWayIn | Self::Ipv6Only => {
-                "Turn on UPnP or NAT-PMP in the router, or forward the call's UDP port and add the public address under Settings > Connection, or add a public rendezvous."
+                "Turn on Open hosting ports in Settings > Connection and UPnP or NAT-PMP in the router, or forward the call's UDP port and add the public address under Settings > Connection, or add a public rendezvous."
             }
             Self::Other => {
                 "Review the local connection evidence and try again. Share only the previewed report if you need help."
             }
         }
+    }
+    /// A host's missing Way in: a warning beside the call, never why the call stopped.
+    pub fn way_in(self) -> bool {
+        matches!(self, Self::NoWayIn | Self::Ipv6Only)
     }
     pub fn net(error: &NetError) -> Self {
         match error {
@@ -168,6 +172,9 @@ impl State {
             Self::Waiting => "Waiting",
             Self::Passed => "Confirmed",
             Self::Skipped => "Not needed",
+            // The Way in step's own column is short; the headline problem says it in full.
+            Self::Failed(Problem::NoWayIn) => "None found",
+            Self::Failed(Problem::Ipv6Only) => "IPv6 only",
             Self::Failed(p) => p.label(),
         }
     }
@@ -262,13 +269,12 @@ pub struct Report {
 impl Report {
     pub fn set(&mut self, step: Step, state: State) {
         self.steps[step as usize] = state;
-        self.problem = self.steps.iter().rev().find_map(|state| {
-            if let State::Failed(problem) = state {
-                Some(*problem)
-            } else {
-                None
-            }
+        // The latest failed step, but any other before a missing Way in.
+        let failed = self.steps.iter().rev().filter_map(|state| match state {
+            State::Failed(problem) => Some(*problem),
+            _ => None,
         });
+        self.problem = failed.min_by_key(|p| p.way_in());
     }
     pub fn endpoint(&mut self, helper: bool, addr: NodeAddr) {
         if self.endpoints.len() < MAX_ENDPOINTS

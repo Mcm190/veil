@@ -6,8 +6,11 @@
 //! Invariants:
 //! - This module exists only with the `dev-ui` feature, so released builds ignore the variable.
 //! - It opens Home, the simulated demo or synthetic report evidence, never a real call.
+//! - `way-in-*` opens the demo as a host alone, with the invite card (the invite sheet on a
+//!   phone) showing that Way in state (`screens/invite.rs::way_in`).
 
-use crate::app::VeilApp;
+use crate::app::{Screen, VeilApp};
+use crate::model::WayIn;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Start {
@@ -15,6 +18,7 @@ enum Start {
     PreJoin,
     Call,
     Report,
+    WayIn(WayIn),
 }
 
 fn parse(value: Option<&str>) -> Start {
@@ -22,14 +26,25 @@ fn parse(value: Option<&str>) -> Start {
         Some("prejoin") => Start::PreJoin,
         Some("call") => Start::Call,
         Some("report") => Start::Report,
+        Some("way-in-checking") => Start::WayIn(WayIn::Checking),
+        Some("way-in-router") => Start::WayIn(WayIn::NoneFound(Some(GUIDE.into()))),
+        Some("way-in-off") => Start::WayIn(WayIn::NoneFound(None)),
+        Some(v6 @ ("way-in-v6-may" | "way-in-v6-can")) => Start::WayIn(WayIn::Ipv6Only {
+            confirmed: v6.ends_with("can"),
+            guide: Some(GUIDE.into()),
+        }),
         _ => Start::Home,
     }
 }
 
+/// A router guide for the `way-in-*` screens' tooltips.
+const GUIDE: &str = "Your router did not open a port (PCP: no answer; UPnP: no router answered). \
+    The full guide names the call port and this computer.";
+
 /// `app`, moved to the screen `VEIL_START` asks for.
 pub fn opened(mut app: VeilApp) -> VeilApp {
     let start = parse(std::env::var("VEIL_START").ok().as_deref());
-    if matches!(start, Start::PreJoin | Start::Call) {
+    if matches!(start, Start::PreJoin | Start::Call | Start::WayIn(_)) {
         app.demo = true;
         // UI layout checks can run without opening real capture devices.
         if std::env::var("VEIL_DEV_NO_CAPTURE").as_deref() == Ok("1") {
@@ -38,7 +53,7 @@ pub fn opened(mut app: VeilApp) -> VeilApp {
         }
         app.go_pre_join(true);
     }
-    if start == Start::Call {
+    if matches!(start, Start::Call | Start::WayIn(_)) {
         app.go_call(true);
     }
     if start == Start::Report {
@@ -50,6 +65,12 @@ pub fn opened(mut app: VeilApp) -> VeilApp {
         app.diagnostics.call = Some(Snapshot { report, ..Default::default() });
         app.diagnostics.previewing = true;
         app.diagnostics.open();
+    }
+    if let (Start::WayIn(way_in), Screen::Call(view)) = (start, &mut app.screen) {
+        // Alone on the stage, where the invite card shows.
+        view.call.participants.retain(|p| p.is_you);
+        view.call.way_in = way_in;
+        view.mobile_invite = true;
     }
     app
 }
@@ -64,6 +85,17 @@ mod tests {
         assert_eq!(parse(Some("prejoin")), Start::PreJoin);
         assert_eq!(parse(Some("report")), Start::Report);
         assert_eq!(parse(Some("home")), Start::Home);
+        assert_eq!(
+            parse(Some("way-in-off")),
+            Start::WayIn(WayIn::NoneFound(None))
+        );
+        assert!(matches!(
+            parse(Some("way-in-v6-can")),
+            Start::WayIn(WayIn::Ipv6Only {
+                confirmed: true,
+                ..
+            })
+        ));
         assert_eq!(parse(Some("anything")), Start::Home);
         assert_eq!(parse(None), Start::Home);
     }

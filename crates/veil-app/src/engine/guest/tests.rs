@@ -200,18 +200,26 @@ fn join_errors_read_plainly() {
 fn an_invite_with_only_private_addresses_reaches_nobody_outside() {
     let addr = |text: &str| -> std::net::SocketAddr { text.parse().unwrap() };
     let (lan, v6) = (addr("192.168.1.20:7710"), addr("[2a00:23c5::1]:7710"));
-    assert!(none_reachable(
-        &[lan, addr("127.0.0.1:7710"), addr("[fe80::1]:7710")],
-        true
-    ));
+    let lan_relay = [addr("192.168.1.20:5000")];
+    let private = [lan, addr("127.0.0.1:7710"), addr("[fe80::1]:7710")];
+    assert!(none_reachable(&private, &lan_relay, true));
     assert!(
-        none_reachable(&[lan, v6], false),
+        none_reachable(&[lan, v6], &lan_relay, false),
         "IPv6 only, and this device has none"
     );
-    assert!(!none_reachable(&[lan, v6], true), "both have IPv6");
     assert!(
-        !none_reachable(&[addr("81.2.69.160:7710"), lan], false),
+        !none_reachable(&[lan, v6], &lan_relay, true),
+        "both have IPv6"
+    );
+    let public = [addr("81.2.69.160:7710"), lan];
+    assert!(
+        !none_reachable(&public, &lan_relay, false),
         "a public IPv4 address"
+    );
+    let v6_relay = [addr("[2a00:23c5::1]:5000"), lan_relay[0]];
+    assert!(
+        !none_reachable(&[lan, v6], &v6_relay, false),
+        "the relay has a public address"
     );
 }
 

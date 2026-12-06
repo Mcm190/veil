@@ -6,8 +6,11 @@
 //! successor alike.
 //!
 //! Invariants:
-//! - No warning before the router has answered: until then the state is Checking.
-//! - A public IPv6 address alone is not a Way in: the router's firewall may drop it.
+//! - No warning before the router, the pinhole and a running outside check have answered:
+//!   until then the state is Checking.
+//! - Only an IPv4 or relay Way in is Confirmed. IPv6 alone, even confirmed, leaves out guests
+//!   without IPv6.
+//! - With Veil's port opening off, the warning names that setting rather than the router.
 
 use crate::diagnostics::{Problem, State};
 use crate::model::WayIn;
@@ -21,30 +24,33 @@ pub struct Inputs {
     pub public_rendezvous: bool,
     /// Public addresses set by hand.
     pub by_hand: bool,
+    /// Open hosting ports (Settings > Connection) is on.
+    pub open_port: bool,
     pub port_opened: Option<bool>,
     /// The host has a public IPv6 address.
     pub v6: bool,
     pub pinhole_opened: Option<bool>,
-    /// The outside check reached the call.
+    /// An outside check is running.
+    pub checking: bool,
+    /// An outside check reached the call.
     pub checked: bool,
 }
 
 /// The host's state; `guide` is the router guide, for the warning's tooltip.
 pub fn way_in(i: &Inputs, guide: impl FnOnce() -> String) -> WayIn {
-    let pinhole = i.v6 && i.pinhole_opened == Some(true);
+    let guide = || i.open_port.then(guide);
     if i.local_only {
         WayIn::NotNeeded
-    } else if i.public_rendezvous
-        || i.by_hand
-        || i.port_opened == Some(true)
-        || pinhole
-        || i.checked
-    {
+    } else if i.public_rendezvous || i.by_hand || i.port_opened == Some(true) {
         WayIn::Confirmed
-    } else if i.port_opened.is_none() || (i.v6 && i.pinhole_opened.is_none()) {
+    } else if i.port_opened.is_none() || (i.v6 && i.pinhole_opened.is_none()) || i.checking {
         WayIn::Checking
     } else if i.v6 {
-        WayIn::Ipv6Only(guide())
+        let confirmed = i.pinhole_opened == Some(true) || i.checked;
+        WayIn::Ipv6Only {
+            confirmed,
+            guide: guide(),
+        }
     } else {
         WayIn::NoneFound(guide())
     }
@@ -56,7 +62,7 @@ pub fn evidence(way_in: &WayIn) -> State {
         WayIn::NotNeeded => State::Skipped,
         WayIn::Checking => State::Waiting,
         WayIn::Confirmed => State::Passed,
-        WayIn::Ipv6Only(_) => State::Failed(Problem::Ipv6Only),
+        WayIn::Ipv6Only { .. } => State::Failed(Problem::Ipv6Only),
         WayIn::NoneFound(_) => State::Failed(Problem::NoWayIn),
     }
 }
@@ -72,18 +78,17 @@ mod tests {
     #[test]
     fn every_row_of_the_table() {
         let none = Inputs {
+            open_port: true,
             port_opened: Some(false),
             pinhole_opened: Some(false),
             ..Inputs::default()
         };
-        let guide = || String::from("guide");
-        assert_eq!(
-            state(Inputs {
-                local_only: true,
-                ..none
-            }),
-            WayIn::NotNeeded
-        );
+        let guide = Some(String::from("guide"));
+        let local = Inputs {
+            local_only: true,
+            ..none
+        };
+        assert_eq!(state(local), WayIn::NotNeeded);
         let pending = Inputs {
             port_opened: None,
             ..none
@@ -95,10 +100,21 @@ mod tests {
             ..none
         };
         assert_eq!(state(v6_pending), WayIn::Checking, "pinhole pending");
+        let outside_pending = Inputs {
+            v6: true,
+            checking: true,
+            ..none
+        };
+        assert_eq!(
+            state(outside_pending),
+            WayIn::Checking,
+            "outside check running"
+        );
         for confirmed in [
             Inputs {
                 public_rendezvous: true,
                 port_opened: None,
+                checking: true,
                 ..none
             },
             Inputs {
@@ -109,27 +125,50 @@ mod tests {
                 by_hand: true,
                 ..none
             },
+        ] {
+            assert_eq!(state(confirmed), WayIn::Confirmed);
+        }
+        for v6_confirmed in [
             Inputs {
                 v6: true,
                 pinhole_opened: Some(true),
                 ..none
             },
             Inputs {
+                v6: true,
                 checked: true,
                 ..none
             },
         ] {
-            assert_eq!(state(confirmed), WayIn::Confirmed);
+            let can = WayIn::Ipv6Only {
+                confirmed: true,
+                guide: guide.clone(),
+            };
+            assert_eq!(state(v6_confirmed), can, "IPv6 alone is not Confirmed");
         }
-        assert_eq!(state(Inputs { v6: true, ..none }), WayIn::Ipv6Only(guide()));
-        assert_eq!(state(none), WayIn::NoneFound(guide()));
+        let may = WayIn::Ipv6Only {
+            confirmed: false,
+            guide: guide.clone(),
+        };
+        assert_eq!(state(Inputs { v6: true, ..none }), may);
+        assert_eq!(state(none), WayIn::NoneFound(guide.clone()));
+        let no_v6 = Inputs {
+            pinhole_opened: None,
+            ..none
+        };
         assert_eq!(
-            state(Inputs {
-                pinhole_opened: None,
-                ..none
-            }),
-            WayIn::NoneFound(guide()),
+            state(no_v6),
+            WayIn::NoneFound(guide),
             "no IPv6 address, so no pinhole to wait for"
+        );
+        let off = Inputs {
+            open_port: false,
+            ..none
+        };
+        assert_eq!(
+            state(off),
+            WayIn::NoneFound(None),
+            "port opening off: no router guide"
         );
     }
 }

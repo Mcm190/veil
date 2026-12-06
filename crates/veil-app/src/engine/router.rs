@@ -215,8 +215,7 @@ fn log_line(failure: &Failure) -> String {
     }
 }
 
-/// What to do by hand when the router did not open the port, or was not asked (no ways
-/// tried, with a LAN address).
+/// What to do by hand when the router did not open the port.
 pub fn guide(failure: &Failure, port: u16, lan: Option<Ipv4Addr>) -> String {
     match failure {
         Failure::DoubleNat(ip) => format!(
@@ -226,19 +225,17 @@ pub fn guide(failure: &Failure, port: u16, lan: Option<Ipv4Addr>) -> String {
              can still join."
         ),
         Failure::Unavailable(tried) => {
-            let why = match (tried.is_empty(), lan) {
-                (false, _) => format!(" ({failure})"),
-                (true, None) => {
-                    String::from(" (this computer has no IPv4 address on a local network)")
-                }
-                (true, Some(_)) => String::new(),
+            let why = if tried.is_empty() {
+                String::from("this computer has no IPv4 address on a local network")
+            } else {
+                failure.to_string()
             };
             let me = lan.map_or_else(
                 || String::from("this computer"),
                 |ip| format!("this computer ({ip})"),
             );
             format!(
-                "Your router did not open a port{why}. To let guests on the internet reach \
+                "Your router did not open a port ({why}). To let guests on the internet reach \
                  you, either turn on UPnP or NAT-PMP in your router's settings, or forward UDP \
                  port {port} to {me}, then set Call port to {port} and add your public IP and \
                  port under Settings > Connection > Public addresses. They will reach you, \
@@ -284,15 +281,6 @@ mod tests {
             (Protocol::Upnp, "ConflictInMappingEntry".into()),
         ]);
         assert!(log_line(&refused).ends_with("(PCP: no answer; UPnP: ConflictInMappingEntry)"));
-        let unasked = guide(
-            &Failure::Unavailable(Vec::new()),
-            7710,
-            Some(Ipv4Addr::LOCALHOST),
-        );
-        assert!(
-            unasked.starts_with("Your router did not open a port. "),
-            "{unasked}"
-        );
     }
 
     #[test]

@@ -132,27 +132,42 @@ fn extras(demo: bool, short: bool) -> Extras {
     }
 }
 
+/// Said instead of blaming the router when Veil's port opening is off.
+const PORT_OPENING_OFF: &str =
+    "Veil is not set to open a port: turn on Open hosting ports in Settings > Connection.";
+
 /// For a host: a line under the link while the Way in is checked, or when guests outside may
-/// not reach the call, with the router guide in its tooltip (`engine/way_in.rs`).
+/// not reach the call, with what to do in its tooltip (`engine/way_in.rs`).
 pub fn way_in(ui: &mut egui::Ui, way_in: &WayIn) {
-    let (text, colour, tip) = match way_in {
+    let (first, why, guide) = match way_in {
         WayIn::NotNeeded | WayIn::Confirmed => return,
-        WayIn::Checking => ("Checking how guests can reach you…", MUTED, ""),
-        WayIn::Ipv6Only(guide) => (
-            "Only guests with IPv6 may join. Your router did not open an IPv4 port.",
-            theme::WARN,
-            guide.as_str(),
+        WayIn::Checking => {
+            let text = "Checking how guests can reach you…";
+            ui.label(RichText::new(text).small().color(MUTED));
+            return;
+        }
+        WayIn::Ipv6Only { confirmed, guide } => (
+            if *confirmed {
+                "Only guests with IPv6 can join."
+            } else {
+                "Only guests with IPv6 may join."
+            },
+            "Your router did not open an IPv4 port.",
+            guide,
         ),
         WayIn::NoneFound(guide) => (
-            "Guests outside your network can't join yet. Your router did not open a port.",
-            theme::WARN,
-            guide.as_str(),
+            "Guests outside your network can't join yet.",
+            "Your router did not open a port.",
+            guide,
         ),
     };
-    let label = ui.label(RichText::new(text).small().color(colour));
-    if !tip.is_empty() {
-        label.on_hover_text(tip);
-    }
+    let (why, tip) = match guide {
+        Some(guide) => (why, guide.as_str()),
+        None => (PORT_OPENING_OFF, PORT_OPENING_OFF),
+    };
+    let text = format!("{first} {why}");
+    ui.label(RichText::new(text).small().color(theme::WARN))
+        .on_hover_text(tip);
 }
 
 /// The prompt's height before it has been measured once.

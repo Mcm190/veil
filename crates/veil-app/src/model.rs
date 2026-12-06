@@ -129,11 +129,16 @@ pub enum WayIn {
     NotNeeded,
     /// The router has not answered yet.
     Checking,
+    /// An IPv4 or relay Way in: a public rendezvous, a router port, or an address set by hand.
     Confirmed,
-    /// Only the host's public IPv6 address, unconfirmed. The text is the router guide.
-    Ipv6Only(String),
-    /// No Way in. The text is the router guide.
-    NoneFound(String),
+    /// Only the host's public IPv6 address; `confirmed` when its pinhole opened or an outside
+    /// check reached it. `guide` as for `NoneFound`.
+    Ipv6Only {
+        confirmed: bool,
+        guide: Option<String>,
+    },
+    /// No Way in. The router guide, or `None` when Veil's port opening is off.
+    NoneFound(Option<String>),
 }
 
 /// A host's decision, chat, a reaction or your hand, queued for the engine.

@@ -59,5 +59,5 @@ An address on the internet, as opposed to a private home-network or loopback add
 _Avoid_: External IP, WAN address
 
 **Way in**:
-A Public address that guests outside the host's network can actually reach: the router opened a port for it, the person forwarded and entered it by hand, or an outside check reached it.
+A Public address that guests outside the host's network can actually reach: the router opened a port for it, the person forwarded and entered it by hand, or an outside check reached it, or a public rendezvous and relay is set.
 _Avoid_: Reachable (alone), open, exposed

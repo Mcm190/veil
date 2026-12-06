@@ -204,7 +204,9 @@ pub async fn run(
             // Only outside Local only, whose invites are private by design.
             let have_v6 = veil_net::family::global_ipv6().is_some();
             let addrs: Vec<SocketAddr> = invite.addrs.iter().filter_map(|a| a.parse().ok()).collect();
-            join_error(&e, !config.local_only && none_reachable(&addrs, have_v6))
+            let relay = invite.relay.as_deref().and_then(veil_call::RelayAddrs::parse);
+            let relay = relay.map(|r| r.addrs).unwrap_or_default();
+            join_error(&e, !config.local_only && none_reachable(&addrs, &relay, have_v6))
         })?,
         () = wait_for_leave(&mut commands) => return Ok(()),
     };
@@ -518,12 +520,14 @@ async fn wait_for_leave(commands: &mut UnboundedReceiver<Command>) {
 }
 
 /// Whether no invite address can be reached from this device's network: each is private,
-/// loopback or link local, or IPv6 while this device has no public IPv6 address (`have_v6`).
-fn none_reachable(addrs: &[SocketAddr], have_v6: bool) -> bool {
-    !addrs.iter().any(|a| {
+/// loopback or link local, or IPv6 while this device has no public IPv6 address (`have_v6`),
+/// and the invite's relay has no public address either.
+fn none_reachable(addrs: &[SocketAddr], relay: &[SocketAddr], have_v6: bool) -> bool {
+    let direct = addrs.iter().any(|a| {
         let ip = a.ip().to_canonical();
         invites::is_public(ip) && (ip.is_ipv4() || have_v6)
-    })
+    });
+    !direct && !relay.iter().any(|a| invites::is_public(a.ip()))
 }
 
 /// What a guest is told when joining fails. `nothing_reachable`: see [`none_reachable`].

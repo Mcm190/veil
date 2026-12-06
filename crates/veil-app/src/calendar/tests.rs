@@ -394,7 +394,7 @@ fn the_invitation_names_the_zone_and_how_to_join() {
 }
 
 #[test]
-fn the_invitation_uses_the_first_occurrence_of_a_clock_time_repeated_in_autumn() {
+fn the_invitation_uses_the_occurrence_on_a_clock_time_repeated_in_autumn() {
     let mut store = Store::open(None);
     let london = Zone::named("Europe/London").unwrap();
     let start = at(2026, 10, 25, 1, 30);
@@ -403,6 +403,10 @@ fn the_invitation_uses_the_first_occurrence_of_a_clock_time_repeated_in_autumn()
         .unwrap();
     let on_change = store.invitation_in(id, start.date, london).unwrap();
     assert!(on_change.contains("Europe/London, UTC+01:00"));
+
+    store.events[0].start_repeated = true;
+    let second_occurrence = store.invitation_in(id, start.date, london).unwrap();
+    assert!(second_occurrence.contains("Europe/London, UTC+00:00"));
 
     let after_change = store
         .invitation_in(id, start.date.add_days(1), london)

@@ -4,7 +4,7 @@ use super::{
     HOW_TO_JOIN, Imported, MAX_EVENTS, MAX_ICS, MAX_IMPORT, MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER,
     MAX_TITLE, MAX_UID, Store, clean_line, clean_notes, hosting, people, store::new_uid, zone,
 };
-use mailcraft_model::{Event, Id};
+use mailcraft_model::{Event, Id, zoned};
 use mailcraft_time::{Date, DateTime, Timestamp, Zone};
 
 fn offset_at(ts: Timestamp) -> i32 {
@@ -112,7 +112,8 @@ impl Store {
             ..event.start
         };
         let end = start.add_minutes(event.duration_minutes());
-        let start_ts = zone.instant(start);
+        let repeated = day == event.start.date && event.start_repeated;
+        let start_ts = zoned::instant_of(start, repeated, &|instant| zone.offset_at(instant));
         let offset = zone.offset_at(start_ts);
         let mut text = format!(
             "{}\n{}, {} – {} ({})\n",

@@ -8,7 +8,7 @@
 //! the leave dialog that fails leaves this device host and says so.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -61,6 +61,10 @@ pub(in crate::engine) struct Hosting {
     pub relay_router: Option<Router>,
     pub ports: PortStatus,
     pub v6_port: Option<V6Port>,
+    /// The public IPv6 address the host's own rendezvous listens on, if it does.
+    pub rendezvous6: Option<Ipv6Addr>,
+    /// That rendezvous port's IPv6 pinhole, asked for with the call's.
+    pub relay_v6_port: Option<V6Port>,
     pub at6: Option<SocketAddr>,
     pub reach: Reachability,
     pub persistent: bool,
@@ -333,7 +337,7 @@ impl Hosting {
                     if let Some(addr) = public {
                         crate::note!("rendezvous: guests on the internet reach it at {addr}");
                     }
-                    self.relay.addrs = hosted_addresses(self.rendezvous, public, local_only);
+                    self.relay.addrs = hosted_addresses(self.rendezvous, public, self.rendezvous6, local_only);
                     let ports = self.ports.view();
                     self.shared.update(|view| view.router = ports);
                     if self.ports.settled() {
@@ -351,12 +355,20 @@ impl Hosting {
                         self.shared.update(|view| view.reach = reach);
                     }
                 }
+                // Logged and renewed only: whether guests reach the call is checked above.
+                // shortcut: a refused rendezvous pinhole is logged, not shown in People as
+                // `RouterPort::GuestsApart` is for IPv4. Show it there if it proves common.
+                opened = next_v6(&mut self.relay_v6_port) => {
+                    if !opened {
+                        crate::note!("rendezvous: no IPv6 pinhole, so guests on IPv6 may not reach each other");
+                    }
+                }
                 verdict = self.reach.next() => self.shared.update(|view| view.reach = verdict),
             }
             moderated::carry_out(&self.host, &mut self.session, &mut knocks).await;
         };
         let close_v6 = async {
-            if let Some(v6_port) = self.v6_port {
+            for v6_port in [self.v6_port, self.relay_v6_port].into_iter().flatten() {
                 v6_port.close().await;
             }
         };

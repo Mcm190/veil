@@ -30,6 +30,7 @@ mod guest;
 mod helper_evidence;
 mod host;
 mod invites;
+mod link_notes;
 mod loopback;
 mod moderation;
 mod names;

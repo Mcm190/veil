@@ -2,6 +2,19 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
+## Unreleased
+
+### Fixed
+
+- **Guests who reach the host over IPv6 can see each other.** Guests link to each other
+  through the host's own rendezvous, which listened on IPv4 only. A guest who reached the
+  host over IPv6 could reach the host but not the rendezvous, so other guests showed as
+  "Guest" and a key prefix, with no sound or video. The rendezvous now listens on the host's
+  public IPv6 address too, is named there in invites, and gets its own IPv6 pinhole when
+  port opening is on.
+- The log says when each media link to another member comes up and how (direct, punched,
+  relayed), and once if it has not come up after 20 seconds, on both sides of the link.
+
 ## 0.1.18, 05/12/2026
 
 ### Changed

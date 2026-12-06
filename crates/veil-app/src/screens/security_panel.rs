@@ -195,9 +195,9 @@ pub fn show(view: &mut CallView, ui: &mut Ui) {
     match done {
         Some((_, _, Step::Copied)) => view.notify("Your code is copied"),
         Some((id, name, Step::Ask)) => {
-            view.call.ask_verify(id);
+            let opened = view.call.ask_verify(id);
             view.verifying = None;
-            if view.call.verify_ask.is_some() && !view.call.demo {
+            if opened && !view.call.demo {
                 view.notify(&format!("Asked {} to verify", first_name(&name)));
             }
         }

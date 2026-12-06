@@ -13,6 +13,9 @@
 //!   to mark the person verified.
 //! - One ask at a time. An ask from someone you said Not now to is ignored for the rest of
 //!   the call, unless you ask them yourself, so nobody can keep prompting you.
+//! - An ask is never left hanging: one that is ignored (Not now earlier, or another ask
+//!   open) is answered with Decline, and the asker can cancel while waiting, which tells
+//!   the other side to close its notice.
 //! - In a demo the other side is simulated: an ask is accepted at once.
 
 use super::{Action, Call};
@@ -45,13 +48,13 @@ pub enum Received {
 }
 
 impl Call {
-    /// Asks person `id` to verify with you.
-    pub fn ask_verify(&mut self, id: u32) {
+    /// Asks person `id` to verify with you. Returns whether an ask was opened.
+    pub fn ask_verify(&mut self, id: u32) -> bool {
         let Some(person) = self.participants.iter().find(|p| p.id == id && !p.is_you) else {
-            return;
+            return false;
         };
         if self.verify_ask.is_some() || person.safety.is_empty() {
-            return;
+            return false;
         }
         let name = person.name.clone();
         self.verify_declined.retain(|d| *d != id);
@@ -62,6 +65,7 @@ impl Call {
             Stage::Asked
         };
         self.verify_ask = Some(VerifyAsk { id, name, stage });
+        true
     }
 
     /// Your answer to an incoming ask: Accept opens the comparison, Not now closes it.
@@ -100,9 +104,14 @@ impl Call {
         }
     }
 
-    /// Closes the open ask without verifying anyone.
+    /// Closes the open ask without verifying anyone. An ask still waiting is withdrawn, so
+    /// the other person's notice closes too.
     pub fn cancel_verify(&mut self) {
-        self.verify_ask = None;
+        if let Some(ask) = self.verify_ask.take()
+            && ask.stage == Stage::Asked
+        {
+            self.outbox.push(Action::AnswerVerify(ask.id, false));
+        }
     }
 
     /// Something person `id` sent about verifying; `same` when the number in it is yours.
@@ -117,9 +126,15 @@ impl Call {
                 self.open(id, name, Stage::Comparing { same });
                 None
             }
-            (Received::Ask, None) if self.verify_ask.is_none() => {
-                if !self.verify_declined.contains(&id) && self.participants.iter().any(|p| p.id == id && !p.is_you) {
+            (Received::Ask, None) => {
+                if !self.participants.iter().any(|p| p.id == id && !p.is_you) {
+                    return None;
+                }
+                if self.verify_ask.is_none() && !self.verify_declined.contains(&id) {
                     self.open(id, name, Stage::Incoming { same });
+                } else {
+                    // Ignored: say so, so their ask does not wait forever.
+                    self.outbox.push(Action::AnswerVerify(id, false));
                 }
                 None
             }
@@ -225,6 +240,41 @@ mod tests {
         assert!(call.verify_ask.is_none(), "ignored");
         call.ask_verify(4);
         assert_eq!(call.verify_ask.as_ref().unwrap().stage, Stage::Asked);
+    }
+
+    #[test]
+    fn an_ignored_ask_is_declined_so_the_asker_is_not_stuck() {
+        let mut call = call();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        call.answer_verify(false);
+        call.outbox.clear();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        assert!(call.verify_ask.is_none());
+        assert_eq!(call.outbox, [Action::AnswerVerify(4, false)], "declined list");
+        call.outbox.clear();
+        let mut sam = kenji(&call).clone();
+        sam.id = 5;
+        call.participants.push(sam);
+        assert!(call.ask_verify(5));
+        call.outbox.clear();
+        call.verify_received(4, "Kenji", Received::Ask, true);
+        assert_eq!(call.verify_ask.as_ref().unwrap().id, 5);
+        assert_eq!(call.outbox, [Action::AnswerVerify(4, false)], "busy");
+    }
+
+    #[test]
+    fn cancelling_a_waiting_ask_frees_you_and_tells_them() {
+        let mut me = call();
+        assert!(me.ask_verify(4));
+        assert!(!me.ask_verify(4), "already open");
+        me.cancel_verify();
+        assert!(me.verify_ask.is_none());
+        assert_eq!(me.outbox, [Action::AskVerify(4), Action::AnswerVerify(4, false)]);
+        let mut them = call();
+        them.verify_received(4, "Kenji", Received::Ask, true);
+        assert!(them.verify_ask.is_some());
+        them.verify_received(4, "Kenji", Received::Decline, true);
+        assert!(them.verify_ask.is_none(), "their notice closes");
     }
 
     #[test]

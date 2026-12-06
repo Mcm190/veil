@@ -1,5 +1,5 @@
-//! Asking someone to verify, on screen: the notice when someone asks you, and the comparison
-//! both people see once one accepts. Desktop and phone share it.
+//! Asking someone to verify, on screen: your ask while it waits, the notice when someone asks
+//! you, and the comparison both people see once one accepts. Desktop and phone share it.
 //!
 //! Purpose: verifying in a call takes one tap to ask and one to accept. Both then see the
 //! whole safety number, read it aloud to each other, and each taps Same number.
@@ -38,7 +38,10 @@ pub fn show(view: &mut CallView, ctx: &egui::Context) -> bool {
         return true;
     };
     match ask.stage {
-        Stage::Asked => true,
+        Stage::Asked => {
+            waiting(view, ctx, &ask.name);
+            true
+        }
         Stage::Incoming { .. } => {
             notice(view, ctx, &ask.name);
             true
@@ -81,6 +84,26 @@ fn notice(view: &mut CallView, ctx: &egui::Context, name: &str) {
         });
     if let Some(accept) = answer {
         view.call.answer_verify(accept);
+    }
+}
+
+/// Your ask, still waiting for them, with a way to stop waiting.
+fn waiting(view: &mut CallView, ctx: &egui::Context, name: &str) {
+    let width = NOTICE_WIDTH.min(ctx.content_rect().width() - 32.0);
+    let mut cancel = false;
+    egui::Area::new(egui::Id::unique("verify-ask-waiting"))
+        .anchor(Align2::CENTER_TOP, vec2(0.0, 72.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            widgets::card().show(ui, |ui| {
+                ui.set_width(width - 40.0);
+                ui.spacing_mut().item_spacing.y = theme::GAP;
+                ui.label(RichText::new(format!("Waiting for {} to accept", first(name))).color(MUTED));
+                cancel = widgets::pill(ui, None, "Cancel", Tone::Quiet, width - 40.0).clicked();
+            });
+        });
+    if cancel {
+        view.call.cancel_verify();
     }
 }
 

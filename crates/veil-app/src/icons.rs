@@ -73,6 +73,10 @@ pub enum Icon {
     Refresh,
     /// An arrow pointing left, for going back. Drawn where there is no Segoe font.
     Back,
+    /// A page of a calendar, for the Calendar in the rail. Drawn where there is no Segoe font.
+    Calendar,
+    /// Three sliders, for Settings in the rail. Drawn where there is no Segoe font.
+    Settings,
 }
 
 impl Icon {
@@ -104,6 +108,8 @@ impl Icon {
             Self::Play => '\u{E768}',
             Self::Refresh => '\u{E72C}',
             Self::Back => '\u{E72B}',
+            Self::Calendar => '\u{E787}',
+            Self::Settings => '\u{E713}',
             Self::Mirror | Self::SpeakerView => return None,
         };
         Some(glyph)
@@ -138,7 +144,7 @@ impl Icon {
             Self::Play => '\u{E3D0}',    // play
             Self::Refresh => '\u{E036}', // arrow-clockwise
             Self::Mirror => '\u{ED6A}',  // flip-horizontal
-            Self::SpeakerView | Self::Back => return None,
+            Self::SpeakerView | Self::Back | Self::Calendar | Self::Settings => return None,
         };
         Some(glyph)
     }
@@ -198,6 +204,30 @@ impl Icon {
                 poly(&[(-0.4, 0.0), (0.4, 0.0)]),
                 poly(&[(-0.08, -0.32), (-0.4, 0.0), (-0.08, 0.32)]),
             ],
+            // A page with rings at the top and a band under them, as Segoe's Calendar.
+            Self::Calendar => vec![
+                Shape::rect_stroke(
+                    r(-0.4, -0.32, 0.4, 0.4),
+                    0.06 * size,
+                    stroke,
+                    StrokeKind::Middle,
+                ),
+                poly(&[(-0.4, -0.12), (0.4, -0.12)]),
+                poly(&[(-0.2, -0.44), (-0.2, -0.24)]),
+                poly(&[(0.2, -0.44), (0.2, -0.24)]),
+                Shape::rect_filled(r(-0.24, 0.02, -0.1, 0.14), 0.0, colour),
+                Shape::rect_filled(r(0.04, 0.02, 0.18, 0.14), 0.0, colour),
+                Shape::rect_filled(r(-0.24, 0.2, -0.1, 0.32), 0.0, colour),
+            ],
+            // Three sliders, each with its knob somewhere else.
+            Self::Settings => {
+                let mut shapes = Vec::new();
+                for (y, knob) in [(-0.28, 0.18), (0.0, -0.18), (0.28, 0.08)] {
+                    shapes.push(poly(&[(-0.42, y), (0.42, y)]));
+                    shapes.push(Shape::circle_filled(p(knob, y), 0.09 * size, colour));
+                }
+                shapes
+            }
             _ => Vec::new(),
         }
     }
@@ -229,7 +259,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [Icon; 27] = [
+    const ALL: [Icon; 29] = [
         Icon::Mic,
         Icon::MicOff,
         Icon::Video,
@@ -257,6 +287,8 @@ mod tests {
         Icon::Play,
         Icon::Refresh,
         Icon::Back,
+        Icon::Calendar,
+        Icon::Settings,
     ];
 
     #[test]

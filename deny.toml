@@ -23,4 +23,5 @@ multiple-versions = "warn"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# MailCraft's calendar crates (CAL-01), pinned by revision in crates/veil-app/Cargo.toml.
+allow-git = ["https://github.com/UCSLabs/mailcraft"]

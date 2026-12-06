@@ -946,6 +946,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
 name = "coreaudio-rs"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1436,6 +1442,20 @@ name = "embedded-io"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
+]
 
 [[package]]
 name = "endi"
@@ -2260,6 +2280,51 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "js-sys",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "wasm-bindgen",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2534,6 +2599,77 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "mailcraft-charset"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
+name = "mailcraft-html"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "mailcraft-link",
+ "mailcraft-names",
+ "serde",
+]
+
+[[package]]
+name = "mailcraft-i18n"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+
+[[package]]
+name = "mailcraft-ical"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "mailcraft-model",
+ "mailcraft-time",
+]
+
+[[package]]
+name = "mailcraft-link"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "mailcraft-names",
+]
+
+[[package]]
+name = "mailcraft-model"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "mailcraft-charset",
+ "mailcraft-html",
+ "mailcraft-i18n",
+ "mailcraft-link",
+ "mailcraft-names",
+ "mailcraft-time",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mailcraft-names"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+
+[[package]]
+name = "mailcraft-time"
+version = "0.16.0"
+source = "git+https://github.com/UCSLabs/mailcraft?rev=c5ffad78315712c02678bc033efdf3ccddc36c85#c5ffad78315712c02678bc033efdf3ccddc36c85"
+dependencies = [
+ "jiff",
+ "js-sys",
+ "serde",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2603,6 +2739,12 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "naga"
@@ -5049,6 +5191,9 @@ dependencies = [
  "epaint",
  "getrandom 0.4.3",
  "keyring-core",
+ "mailcraft-ical",
+ "mailcraft-model",
+ "mailcraft-time",
  "qrcodegen",
  "serde",
  "serde_json",

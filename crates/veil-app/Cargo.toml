@@ -45,6 +45,12 @@ eframe = { version = "0.37", default-features = false, features = [
 # (Linux) glyphs. The same epaint eframe uses; this only turns the feature on.
 epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
 qrcodegen = "1.8.0"
+# The calendar (CAL-01): MailCraft's dates and time zones, its event model and its iCalendar
+# reader and writer, shared from UCSLabs/mailcraft rather than copied. Pinned to one commit;
+# deny.toml allows only that repository as a git source. MIT OR Apache-2.0.
+mailcraft-time = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }
+mailcraft-model = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }
+mailcraft-ical = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }
 # Sealing the device key file on macOS and Linux (src/keystore/seal_os.rs), with a wrapping
 # key held by the OS keychain. Same versions as veil-security; tested on every platform.
 chacha20poly1305 = "0.11.0"

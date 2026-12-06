@@ -30,6 +30,8 @@ pub enum Screen {
     Call(Box<CallView>),
     /// Settings > Connection, with the fields being edited.
     Connection(Box<crate::screens::connection::Form>),
+    /// The Calendar page; what it shows is kept in [`VeilApp::calendar_view`].
+    Calendar,
     Ended {
         title: String,
         lasted: Duration,
@@ -92,6 +94,10 @@ pub struct VeilApp {
     /// The pre-join Persistent call switch, for the next call you host (ADR 0010).
     /// shortcut: not saved between runs; save it in `preferences.rs` if people want it kept.
     pub persistent_call: bool,
+    /// Your meetings and calendar settings, kept between runs (`calendar.rs`).
+    pub calendar: crate::calendar::Store,
+    /// Where the Calendar page is, kept while you go between pages.
+    pub calendar_view: crate::screens::calendar::View,
     ctx: egui::Context,
 }
 
@@ -152,6 +158,8 @@ impl VeilApp {
             lobby_alert: crate::lobby_alert::LobbyAlert::default(),
             lobby_alerts,
             persistent_call: false,
+            calendar: crate::calendar::Store::open(keystore::default_dir()),
+            calendar_view: crate::screens::calendar::View::default(),
             ctx: ctx.clone(),
         }
     }
@@ -516,7 +524,19 @@ impl eframe::App for VeilApp {
                 if cfg!(target_os = "android") {
                     crate::mobile::home(self, ui);
                 } else {
-                    crate::screens::home::show(self, ui);
+                    crate::screens::rail::show(self, ui);
+                    crate::screens::calendar::due_banner(self, ui);
+                    if matches!(self.screen, Screen::Home) {
+                        crate::screens::home::show(self, ui);
+                    }
+                }
+            }
+            Screen::Calendar => {
+                self.screen = Screen::Calendar;
+                crate::screens::rail::show(self, ui);
+                crate::screens::calendar::due_banner(self, ui);
+                if matches!(self.screen, Screen::Calendar) {
+                    crate::screens::calendar::show(self, ui);
                 }
             }
             Screen::PreJoin { host } => {

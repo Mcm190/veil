@@ -5,7 +5,8 @@
 //!
 //! Invariants:
 //! - This module exists only with the `dev-ui` feature, so released builds ignore the variable.
-//! - It opens Home, the simulated demo or synthetic report evidence, never a real call.
+//! - It opens Home, the Calendar, the simulated demo or synthetic report evidence, never a
+//!   real call.
 
 use crate::app::VeilApp;
 
@@ -15,6 +16,8 @@ enum Start {
     PreJoin,
     Call,
     Report,
+    /// The Calendar page in Week view, with `new`, `meeting` or `settings` open (or nothing).
+    Calendar(&'static str),
 }
 
 fn parse(value: Option<&str>) -> Start {
@@ -22,6 +25,10 @@ fn parse(value: Option<&str>) -> Start {
         Some("prejoin") => Start::PreJoin,
         Some("call") => Start::Call,
         Some("report") => Start::Report,
+        Some("calendar") => Start::Calendar(""),
+        Some("calendar-new") => Start::Calendar("new"),
+        Some("calendar-meeting") => Start::Calendar("meeting"),
+        Some("calendar-settings") => Start::Calendar("settings"),
         _ => Start::Home,
     }
 }
@@ -40,6 +47,10 @@ pub fn opened(mut app: VeilApp) -> VeilApp {
     }
     if start == Start::Call {
         app.go_call(true);
+    }
+    if let Start::Calendar(open) = start {
+        app.screen = crate::app::Screen::Calendar;
+        crate::screens::calendar::dev_open(&mut app, open);
     }
     if start == Start::Report {
         use crate::diagnostics::{Problem, Report, Snapshot, State, Step};
@@ -63,6 +74,8 @@ mod tests {
         assert_eq!(parse(Some("call")), Start::Call);
         assert_eq!(parse(Some("prejoin")), Start::PreJoin);
         assert_eq!(parse(Some("report")), Start::Report);
+        assert_eq!(parse(Some("calendar")), Start::Calendar(""));
+        assert_eq!(parse(Some("calendar-new")), Start::Calendar("new"));
         assert_eq!(parse(Some("home")), Start::Home);
         assert_eq!(parse(Some("anything")), Start::Home);
         assert_eq!(parse(None), Start::Home);

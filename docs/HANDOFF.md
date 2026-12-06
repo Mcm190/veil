@@ -2,6 +2,26 @@
 
 Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 
+## Calendar (CAL-01), 06/12/2026
+
+Uncommitted on `main` in the Linux checkout (roadmap session
+`teams-calendar-artifact-20261206`). Asked for: a Teams-style calendar that reuses MailCraft's.
+
+- `crates/veil-app/src/calendar.rs`: meetings as `mailcraft_model::Event` in `calendar.json`,
+  MailCraft's calendar settings under its names and defaults, reminders, `.ics` export and
+  import through `mailcraft-ical`, and a plain invitation to copy. A meeting holds no invite:
+  the host makes a fresh one at Start.
+- `screens/calendar.rs`: MailCraft's calendar layout in Veil's colours. `screens/rail.rs`: the
+  Calls, Calendar and Settings rail on desktop Home and Calendar. `VEIL_START=calendar` opens it
+  in a `dev-ui` build.
+- The `mailcraft-*` crates are a git dependency on `UCSLabs/mailcraft` pinned to `c5ffad7`.
+  `deny.toml` now allows that repository as a git source. That is a supply-chain policy
+  change for review.
+- Tested: 16 new unit tests, the full `veil-app` suite, clippy, `licences.py --check` and
+  `cargo deny check sources bans`. The page was screenshotted on Xvfb with sample meetings.
+  Not tested: the dialogs by hand, Windows/macOS, a two-device send and join, Android (none).
+- Linux builds need `pipewire-devel` (libspa-sys) and a `libgbm.so` dev link to link tests.
+
 ## Current work, 25/11/2026
 
 Primary checkout is `C:\Users\jerem\Apps\Veil`. The `main/` paths in the 24/11 notes below

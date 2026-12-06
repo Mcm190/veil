@@ -13,6 +13,7 @@
 // Release builds open no console window on Windows.
 
 mod app;
+mod calendar;
 mod chat;
 mod connection;
 mod convert;

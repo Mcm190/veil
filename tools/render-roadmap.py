@@ -44,7 +44,7 @@ streams = {
     'SCALE': 'Media and groups', 'PERF': 'Media and groups', 'HOST': 'Media and groups',
     'SHARE': 'Media and groups', 'FX': 'Media and groups',
     'AND': 'Platforms and experience', 'MOB': 'Platforms and experience', 'DIST': 'Platforms and experience',
-    'IOS': 'Platforms and experience', 'DESK': 'Platforms and experience',
+    'IOS': 'Platforms and experience', 'DESK': 'Platforms and experience', 'CAL': 'Platforms and experience',
     'DIAG': 'Evidence and release', 'TEST': 'Evidence and release', 'READY': 'Evidence and release',
     'MSG': 'Future messaging', 'ORG': 'Engine and integrations',
 }

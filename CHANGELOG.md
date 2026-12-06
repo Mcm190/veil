@@ -2,6 +2,16 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
+## Unreleased
+
+### Fixed
+
+- **A fixed port now fixes the rendezvous and forwarder ports too.** With a fixed port P in
+  Settings › Connection (or `VEIL_PORT`), the rendezvous and forwarder Veil runs for your call
+  use P+1 and P+2 instead of a random port each call. A firewall can then allow one range,
+  such as `ufw allow 47800:47802/udp`, so guests can fetch a short link and reach each other.
+  If one of those ports is taken, Veil uses a free one and says so in veil.log.
+
 ## 0.1.19, 06/12/2026
 
 ### Added

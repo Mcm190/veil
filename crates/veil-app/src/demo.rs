@@ -91,6 +91,9 @@ pub fn call(your_name: &str, is_host: bool, now: Instant) -> Call {
         you_moderate: false,
         handover: crate::model::handover::Handover::default(),
         mute_asked: None,
+        verify_ask: None,
+        verify_declined: Vec::new(),
+        verify_note: None,
         next_id: 10,
     }
 }

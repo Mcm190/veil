@@ -248,6 +248,14 @@ pub async fn run(
                         session.ask_mute(id).await;
                         Flow::Stay
                     }
+                    Some(Command::Act(Action::AskVerify(id))) => {
+                        session.verify_step(id, None).await;
+                        Flow::Stay
+                    }
+                    Some(Command::Act(Action::AnswerVerify(id, accept))) => {
+                        session.verify_step(id, Some(accept)).await;
+                        Flow::Stay
+                    }
                     Some(Command::Act(
                         action @ (Action::Admit(_) | Action::Decline(_) | Action::Remove(_)),
                     )) => {

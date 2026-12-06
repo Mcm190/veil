@@ -58,6 +58,11 @@ pub enum Said {
     },
     /// The host or a moderator asked you to mute your microphone.
     MuteYou,
+    /// An ask to verify, or an answer to yours; `same` when their number is yours.
+    Verify {
+        step: crate::model::verify_ask::Received,
+        same: bool,
+    },
 }
 
 #[derive(Clone, Debug)]

@@ -185,6 +185,8 @@ impl Hosting {
                         self.session.say(&said).await;
                     }
                     Some(Command::Act(Action::Hand(raised))) => self.session.set_hand(raised).await,
+                    Some(Command::Act(Action::AskVerify(id))) => self.session.verify_step(id, None).await,
+                    Some(Command::Act(Action::AnswerVerify(id, accept))) => self.session.verify_step(id, Some(accept)).await,
                     // A fresh link with the chosen lifetime; one already sent keeps its own.
                     Some(Command::Act(Action::InviteUntilEnd(chosen))) => {
                         self.until_end = chosen;

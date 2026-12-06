@@ -55,6 +55,7 @@ use crate::data_use::DataUseCell;
 use crate::model::{Action, LinkPath};
 
 mod moderate;
+mod verify_ask;
 /// The channels between the session task and the media threads.
 pub struct Pipes {
     pub encoded: mpsc::Receiver<Encoded>,
@@ -627,6 +628,7 @@ impl Session {
             AppMessage::React { id, emoji, on } => {
                 self.shared.push_said(device, Said::React { id, emoji, on });
             }
+            AppMessage::Verify { to, step, number } => self.on_verify(device, to, step, &number),
             AppMessage::Mute(_)
             | AppMessage::Moderators(_)
             | AppMessage::Waiting(_)

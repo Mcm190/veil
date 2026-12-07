@@ -37,13 +37,13 @@ when a packaging change needs checking before a tag.
 
 ## Verify the draft
 
-Expect these eight packages, plus `SHA256SUMS.txt` and its 64-byte Ed25519 signature:
+Expect these nine packages, plus `SHA256SUMS.txt` and its 64-byte Ed25519 signature:
 
 | System | Files |
 |---|---|
 | Windows x64 | `veil-X.Y.Z-windows-x64.msi`, `veil-X.Y.Z-windows-x64-portable.zip` |
 | macOS universal | `veil-X.Y.Z-macos-universal.dmg`, `veil-X.Y.Z-macos-universal.tar.gz` |
-| Linux x64 | `veil-X.Y.Z-linux-x64.AppImage`, `.deb`, `.rpm`, `.tar.gz` |
+| Linux x64 | `veil-X.Y.Z-linux-x64.AppImage`, `.deb`, `.rpm`, `.pkg.tar.zst` (Arch), `.tar.gz` |
 
 Check the tag's commit, workflow conclusion, exact file names and nonzero sizes. The
 checksums job refuses missing or extra packages, checks that the signing key matches
@@ -55,7 +55,7 @@ public key, then verify every package's SHA-256 against that signed manifest. A 
 downloaded beside a package alone does not authenticate its publisher. No private key
 should be downloaded, printed or copied out of the release environment.
 
-For a reproducible check, put all ten downloaded files in `release-check/` under an already
+For a reproducible check, put all eleven downloaded files in `release-check/` under an already
 trusted checkout. From the repository root, use Python 3 and OpenSSL 3 to convert the raw
 hex public key into a DER public key, then verify the exact manifest bytes:
 

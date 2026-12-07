@@ -11,7 +11,9 @@
 use eframe::egui::{self, Align, Layout, RichText, TextEdit};
 
 use crate::app::VeilApp;
-use crate::connection::{Field, MAX_FIELD, SaveError, Settings, Store};
+use crate::connection::{
+    DEFAULT_NAME, DEFAULT_SETUP, Field, MAX_FIELD, SaveError, Settings, Store,
+};
 use crate::theme::{self, FORM_CONTROL_WIDTH, HELP_WIDTH, MUTED, PAGE_COLUMN_GAP};
 use crate::widgets::{HelpState, Tone, card, pill, toggle_row};
 
@@ -79,7 +81,14 @@ impl Form {
     }
 
     fn save(&mut self, store: &mut Store) -> bool {
-        match store.save_setup(self.setup_id, &self.setup_name, self.draft.clone()) {
+        // Default keeps blank servers and its name: servers or a new name saved from it make
+        // a new setup, so the defaults stay one load away.
+        let renamed = !self.setup_name.trim().eq_ignore_ascii_case(DEFAULT_NAME);
+        let id = match self.setup_id {
+            Some(DEFAULT_SETUP) if renamed => None,
+            id => id,
+        };
+        match store.save_setup(id, &self.setup_name, self.draft.clone()) {
             Ok(()) => {
                 self.baseline = store.saved.clone();
                 self.setup_id = Some(store.active_id());
@@ -135,7 +144,7 @@ impl Help {
         match self {
             Self::Setup => (
                 "Saved connections",
-                "Keep a named setup for each network or VPS. Load one to edit it; Save changes makes it active for your next call. New setup copies the current fields. Discard edits before loading another setup.",
+                "Keep a named setup for each network or VPS. Load one to edit it; Save changes makes it active for your next call. New setup copies the current fields. Default keeps blank servers: to save servers from it, give them a new name. Discard edits before loading another setup.",
             ),
             Self::Overview => (
                 "Your next call",
@@ -168,7 +177,7 @@ impl Help {
                             "Public IP:PORT addresses guests can dial directly. Separate multiple addresses with commas. They appear first in your invitation."
                         }
                         Field::Port => {
-                            "A fixed UDP port for hosting. Use 1 to 65535, or leave blank to choose a free port. Needed for manual router port forwarding."
+                            "A fixed UDP port for hosting. Use 1 to 65535, or leave blank to choose a free port. Your own rendezvous and forwarder use the next two ports, so allow all three in a firewall or router."
                         }
                     },
                 )
@@ -943,9 +952,16 @@ mod flow_tests {
         assert_eq!(store.saved, Settings::default());
 
         form.draft.port = "7710".into();
+        // Default keeps blank fields: the port needs a setup of its own.
+        assert!(!form.save(&mut store));
+        assert!(form.save_error.is_some());
+        assert_eq!(store.saved, Settings::default());
+        form.setup_name = "Home".into();
         assert!(form.save(&mut store));
         assert!(!form.dirty());
         assert!(form.problems.is_empty() && form.save_error.is_none());
+        assert_ne!(store.active_id(), DEFAULT_SETUP);
+        assert_eq!(store.setups()[0].settings, Settings::default());
     }
 
     #[test]

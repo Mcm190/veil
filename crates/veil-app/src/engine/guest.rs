@@ -17,6 +17,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{Receiver, UnboundedReceiver};
@@ -79,6 +80,7 @@ pub async fn run(
     shared.diagnose(|d| {
         d.set(Step::Invitation, State::Passed);
         d.set(Step::Hosting, State::Skipped);
+        d.set(Step::WayIn, State::Skipped);
         for addr in invite.addrs.iter().filter_map(|a| a.parse().ok()) {
             d.endpoint(
                 false,
@@ -140,8 +142,13 @@ pub async fn run(
                 CallNode::for_invite_via(&identity, node, &invite, None).await
             }
             // A configured rendezvous wins over the invite's, for networks the host's cannot
-            // reach.
-            Some(addr) => CallNode::for_invite_via(&identity, node, &invite, Some(addr)).await,
+            // reach. With Hide my address it is never swapped: the invite's node would see
+            // this device's address. Otherwise, when it has no room for this call, the
+            // invite's is used, or nobody could reach this guest.
+            Some(addr) if config.relay_only => {
+                CallNode::for_invite_via(&identity, node, &invite, Some(addr)).await
+            }
+            Some(addr) => CallNode::for_invite_preferring(&identity, node, &invite, addr).await,
             None => CallNode::for_invite(&identity, node, &invite).await,
         }
     };
@@ -149,6 +156,26 @@ pub async fn run(
         call = start => call,
         () = wait_for_leave(&mut commands) => return Ok(()),
     };
+    if call.fell_back_to_invite_rendezvous() {
+        crate::note!(
+            "rendezvous: yours has no room for this call; using the host's from the invite"
+        );
+    } else if call.tried_invite_rendezvous() {
+        crate::note!(
+            "rendezvous: yours has no room for this call; the host's from the invite did not answer, still trying"
+        );
+    } else if rendezvous.is_some()
+        && call.rendezvous_refusal() == Some(veil_rendezvous::Refusal::UnknownRoom)
+    {
+        crate::note!(
+            "rendezvous: yours has no room for this call, so other guests cannot reach you{}",
+            if config.relay_only {
+                " (Hide my address keeps it)"
+            } else {
+                ""
+            }
+        );
+    }
     let helper_needed = !config.local_only && (rendezvous.is_some() || invite.relay.is_some());
     let mut helper_watch = HelperWatch::start(&call, helper_needed, false);
     shared.diagnose(|d| {
@@ -174,7 +201,12 @@ pub async fn run(
                 let step = if d.steps[Step::HostConnection as usize] == State::Passed { Step::Admission } else { Step::HostConnection };
                 d.set(step, State::Failed(Problem::call(&e)));
             });
-            join_error(&e)
+            // Only outside Local only, whose invites are private by design.
+            let have_v6 = veil_net::family::global_ipv6().is_some();
+            let addrs: Vec<SocketAddr> = invite.addrs.iter().filter_map(|a| a.parse().ok()).collect();
+            let relay = invite.relay.as_deref().and_then(veil_call::RelayAddrs::parse);
+            let relay = relay.map(|r| r.addrs).unwrap_or_default();
+            join_error(&e, !config.local_only && none_reachable(&addrs, &relay, have_v6))
         })?,
         () = wait_for_leave(&mut commands) => return Ok(()),
     };
@@ -225,6 +257,14 @@ pub async fn run(
                     // A moderator asks the host; the session drops it unless the host named you.
                     Some(Command::Act(Action::Mute(id))) => {
                         session.ask_mute(id).await;
+                        Flow::Stay
+                    }
+                    Some(Command::Act(Action::AskVerify(id))) => {
+                        session.verify_step(id, None).await;
+                        Flow::Stay
+                    }
+                    Some(Command::Act(Action::AnswerVerify(id, accept))) => {
+                        session.verify_step(id, Some(accept)).await;
                         Flow::Stay
                     }
                     Some(Command::Act(
@@ -479,14 +519,27 @@ async fn wait_for_leave(commands: &mut UnboundedReceiver<Command>) {
     }
 }
 
-fn join_error(e: &CallError) -> String {
+/// Whether no invite address can be reached from this device's network: each is private,
+/// loopback or link local, or IPv6 while this device has no public IPv6 address (`have_v6`),
+/// and the same holds for the invite's relay addresses.
+fn none_reachable(addrs: &[SocketAddr], relay: &[SocketAddr], have_v6: bool) -> bool {
+    let usable = |a: &SocketAddr| {
+        let ip = a.ip().to_canonical();
+        invites::is_public(ip) && (ip.is_ipv4() || have_v6)
+    };
+    !addrs.iter().any(usable) && !relay.iter().any(usable)
+}
+
+/// What a guest is told when joining fails. `nothing_reachable`: see [`none_reachable`].
+fn join_error(e: &CallError, nothing_reachable: bool) -> String {
     match e {
         CallError::Refused(RefuseReason::DeclinedByHost) => {
             String::from("The host did not let you in.")
         }
         // The host gives out a fresh link after each knock, so an old one stops working.
         CallError::Refused(RefuseReason::TokenUsed) => String::from(
-            "This invite link was already used or has expired. Ask the host for a new one.",
+            "This invite link was already used or has expired. Each link lets one person in, \
+             so ask the host for your own.",
         ),
         CallError::Refused(RefuseReason::UnknownRoom) => {
             String::from("This invite is for a call that has ended.")
@@ -499,12 +552,17 @@ fn join_error(e: &CallError) -> String {
             String::from("Update Veil to join this call.")
         }
         CallError::Timeout => String::from("The host did not answer."),
-        // Windows blocks inbound UDP for an app with no firewall rule, which looks exactly
-        // like this from the guest's side; the host's own invite lists only its addresses.
-        CallError::Net(_) | CallError::Rendezvous(_) => format!(
-            "Could not reach the host. Its firewall may be blocking Veil: the host can press \
-             Allow guests before starting the call. ({e})"
+        // The host's router opened no port, so only the host's own network could join.
+        CallError::Net(_) | CallError::Rendezvous(_) if nothing_reachable => String::from(
+            "This invite has no address your network can reach. The host's router did not \
+             open a port: ask the host to turn on UPnP, or to forward a port (Settings > \
+             Connection).",
         ),
+        // A firewall looks exactly like this from the guest's side. Allow guests is advice for
+        // the host's own screens, since only a Windows host has it.
+        CallError::Net(_) | CallError::Rendezvous(_) => {
+            format!("Could not reach the host. Its firewall may be blocking Veil. ({e})")
+        }
         other => format!("Could not reach the call: {other}"),
     }
 }

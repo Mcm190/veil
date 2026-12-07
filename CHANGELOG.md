@@ -4,8 +4,68 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
 
 ## Unreleased
 
+### Changed
+
+- **A host is told when guests outside cannot join.** Under the invite link, the invite card
+  and the phone invite sheet say "Guests outside your network can't join yet" when no port
+  opened, or "Only guests with IPv6 can join" (or "may join", while unconfirmed) when only an
+  IPv6 address is left, with what to do in the tooltip. With Open hosting ports off, they say
+  to turn it on. A muted "Checking how guests can reach you…" shows until the router and any
+  outside check have answered. The connection report has a new Way in step.
+- **A guest is told why an invite cannot reach the host.** When every address in the invite
+  and its relay is private, or IPv6 while the guest has none, the guest is asked to have the host turn on
+  UPnP or forward a port. The Allow guests advice, which only helps a Windows host, is no
+  longer given to guests.
+- **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
+  can often be fixed by a restart or a firmware update.
+
 ### Fixed
 
+- **No short link that guests outside cannot open.** The host's own rendezvous' IPv6 address
+  no longer allows a short link until its pinhole has opened. The full link is unchanged.
+- **A fixed port now fixes the rendezvous and forwarder ports too.** With a fixed port P in
+  Settings › Connection (or `VEIL_PORT`), the rendezvous and forwarder Veil runs for your call
+  use P+1 and P+2 instead of a random port each call. A firewall can then allow one range,
+  such as `ufw allow 47800:47802/udp`, so guests can fetch a short link and reach each other.
+  If one of those ports is taken, Veil uses a free one and says so in veil.log.
+
+## 0.1.19, 06/12/2026
+
+### Added
+
+- **Ask someone to verify with one button.** Each person in the Security panel has Ask <name>
+  to verify. They see "<name> wants to verify you" over the call, with Not now and Accept.
+  Accept shows the whole 60-digit safety number on both screens: read it aloud, and each taps
+  Same number on their own device. Only that tap marks someone verified. Two devices that
+  already show different numbers say so at once and offer no way to verify. Not now stops
+  further asks from that person for the rest of the call. While you wait you can cancel your
+  ask, and an ask the other side cannot take is answered, so nobody is left waiting. Older
+  versions ignore the ask.
+
+### Changed
+
+- **Each invite link lets one person in, and Veil says so.** The link reads "One person per
+  link", copying it says so, and a guest with a used link is told to ask the host for their
+  own. The host is told when one of their links was used.
+- **Someone on a phone held upright no longer crushes the rest of the call.** The stage
+  layout no longer gives a tall picture most of the space at everyone else's expense.
+
+### Fixed
+
+- **A guest with their own rendezvous set can be reached by the other guests.** A guest who
+  chose a rendezvous in Settings registered there even when the host's call was on another
+  node, the host's own rendezvous included. That node refused with "unknown room", the guest
+  stayed on no rendezvous, and no other guest could reach them. Now such a guest tries the
+  rendezvous in the invite instead. veil.log says it is in use only once the guest has
+  registered there, and says when that node has not answered yet. With Hide my address on, the
+  chosen rendezvous is kept, since the invite's would see your address, and veil.log says
+  other guests cannot reach you.
+- **The Default connection setup stays blank.** Saving a server, address or port while
+  Default was loaded wrote it into Default, and Default could not be removed while active, so
+  there was no clean way back to the defaults. Now Default keeps blank fields and its name:
+  give the settings a new setup name to save them, and Default cannot be removed. On/off
+  choices still save to it. A Default that already holds servers, or was renamed, becomes
+  "Default (edited)" and stays active, beside a blank Default.
 - **Guests who reach the host over IPv6 can see each other.** Guests link to each other
   through the host's own rendezvous, which listened on IPv4 only. A guest who reached the
   host over IPv6 could reach the host but not the rendezvous, so other guests showed as

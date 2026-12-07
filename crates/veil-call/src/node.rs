@@ -85,6 +85,9 @@ pub struct CallNode {
     /// Why the rendezvous turned this node away, when it answered with a refusal.
     refusal: Option<Refusal>,
     helper_issue: Option<HelperIssue>,
+    /// The joiner's chosen rendezvous had no room for this call, so its presence moved to the
+    /// invite's. Registration there may still be pending: see [`Self::fell_back_to_invite_rendezvous`].
+    fell_back: bool,
     relay_only: bool,
     consent: Arc<Consent>,
     /// Which host session incoming joiners reach; set when this member takes over.
@@ -121,7 +124,7 @@ impl CallNode {
     ) -> Self {
         let seat = Seat::Host(host.allowed());
         let rendezvous = rendezvous.map(RelayAddrs::from);
-        Self::launch(identity, node, room_id, rendezvous, Some(host), seat).await
+        Self::launch(identity, node, room_id, rendezvous, None, Some(host), seat).await
     }
 
     async fn launch(
@@ -129,6 +132,7 @@ impl CallNode {
         node: Node,
         room_id: [u8; 16],
         rendezvous: Option<RelayAddrs>,
+        fallback: Option<RelayAddrs>,
         host: Option<HostHandle>,
         seat: Seat,
     ) -> Self {
@@ -152,17 +156,29 @@ impl CallNode {
         let mut presence = None;
         let mut refusal = None;
         let mut helper_issue = None;
+        let mut fell_back = false;
         if let Some(server) = rendezvous {
-            match Presence::start(
-                identity,
-                node.clone(),
-                &server,
-                router,
-                consent.clone(),
-                seat,
-            )
-            .await
-            {
+            let start = |server: RelayAddrs| {
+                let (node, router, consent, seat) =
+                    (node.clone(), router.clone(), consent.clone(), seat.clone());
+                async move { Presence::start(identity, node, &server, router, consent, seat).await }
+            };
+            let mut started = start(server.clone()).await;
+            // The rendezvous this joiner chose has no room for this call: the host runs its
+            // room elsewhere, so nobody could reach this joiner through it. Use the invite's.
+            let no_room = matches!(
+                started,
+                Err(CallError::Rendezvous(RendezvousError::Refused(
+                    Refusal::UnknownRoom
+                )))
+            );
+            if let Some(other) = fallback.filter(|other| no_room && other.key != server.key) {
+                started = start(other).await;
+                // A refusal leaves no presence, so it never counts. An unreachable node gives a
+                // presence that keeps retrying; the accessor checks it is registered.
+                fell_back = started.is_ok();
+            }
+            match started {
                 Ok((handle, task)) => {
                     presence = Some(handle);
                     tasks.0.push(task);
@@ -184,6 +200,7 @@ impl CallNode {
             presence,
             refusal,
             helper_issue,
+            fell_back,
             relay_only: false,
             consent,
             host_slot,
@@ -197,7 +214,21 @@ impl CallNode {
     /// ([`RelayAddrs`]), all dialled at once.
     pub async fn for_invite(identity: &Identity, node: Node, invite: &Invite) -> Self {
         let rendezvous = invite.relay.as_deref().and_then(RelayAddrs::parse);
-        Self::start_guest(identity, node, invite, rendezvous).await
+        Self::start_guest(identity, node, invite, rendezvous, None).await
+    }
+
+    /// As [`Self::for_invite`], but registering on `chosen`, the joiner's own rendezvous. When
+    /// `chosen` has no room for this call (the host runs it on another node), the joiner
+    /// registers on the invite's rendezvous instead, as it would with none chosen. Not for a
+    /// joiner hiding its address: the invite's node would see it.
+    pub async fn for_invite_preferring(
+        identity: &Identity,
+        node: Node,
+        invite: &Invite,
+        chosen: NodeAddr,
+    ) -> Self {
+        let invites = invite.relay.as_deref().and_then(RelayAddrs::parse);
+        Self::start_guest(identity, node, invite, Some(chosen.into()), invites).await
     }
 
     /// Starts a joiner's node for the call an invite names, with `rendezvous` as the
@@ -208,7 +239,7 @@ impl CallNode {
         invite: &Invite,
         rendezvous: Option<NodeAddr>,
     ) -> Self {
-        Self::start_guest(identity, node, invite, rendezvous.map(RelayAddrs::from)).await
+        Self::start_guest(identity, node, invite, rendezvous.map(RelayAddrs::from), None).await
     }
 
     async fn start_guest(
@@ -216,12 +247,36 @@ impl CallNode {
         node: Node,
         invite: &Invite,
         rendezvous: Option<RelayAddrs>,
+        fallback: Option<RelayAddrs>,
     ) -> Self {
         let seat = Seat::Guest {
             host: invite.host,
             pass: lobby_pass(&invite.join_token),
         };
-        Self::launch(identity, node, invite.room_id, rendezvous, None, seat).await
+        Self::launch(
+            identity,
+            node,
+            invite.room_id,
+            rendezvous,
+            fallback,
+            None,
+            seat,
+        )
+        .await
+    }
+
+    /// Whether this joiner's chosen rendezvous had no room for the call, so it is registered on
+    /// the invite's instead ([`Self::for_invite_preferring`]). Read live: false while the
+    /// invite's node is still unreachable, true once a background retry registers there.
+    pub fn fell_back_to_invite_rendezvous(&self) -> bool {
+        self.fell_back && self.has_rendezvous()
+    }
+
+    /// Whether this joiner moved its presence to the invite's rendezvous, registered there or
+    /// not yet. Unlike [`Self::fell_back_to_invite_rendezvous`], a node that did not answer
+    /// still counts, since the presence keeps retrying it.
+    pub fn tried_invite_rendezvous(&self) -> bool {
+        self.fell_back
     }
 
     /// After a handover this member follows: its presence moves to the new host's room on

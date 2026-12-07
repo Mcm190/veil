@@ -25,7 +25,7 @@ use veil_security::Identity;
 
 use super::apart::{OwnRoom, Unregistered};
 use super::hosting::Hosting;
-use super::{Own, check, hosted_addresses, new_invite, own_server, publish_addresses};
+use super::{Own, check, hosted_addresses, new_invite, next_port, own_server, publish_addresses};
 use crate::engine::helper_evidence::HelperWatch;
 use crate::engine::pinhole::V6Port;
 use crate::engine::plan::{NetConfig, advertised, lan_ip, resolve};
@@ -66,12 +66,29 @@ pub(in crate::engine) async fn prepare(
     let configured = resolve(config.rendezvous.as_ref(), "rendezvous").await?;
     let (rendezvous, rendezvous6, own_room) = match configured {
         Some(addr) => (addr, None, None),
-        None => own_server(lan, Own::Rendezvous, identity, room_id, config.local_only, v6)?,
+        None => own_server(
+            lan,
+            Own::Rendezvous,
+            identity,
+            room_id,
+            config.local_only,
+            v6,
+            next_port(config.port, 1),
+        )?,
     };
     let forwarder = match (resolve(config.forwarder.as_ref(), "forwarder").await?, configured) {
         (Some(addr), _) => Some(addr),
         (None, None) => Some(
-            own_server(lan, Own::Forwarder, identity, room_id, config.local_only, None)?.0,
+            own_server(
+                lan,
+                Own::Forwarder,
+                identity,
+                room_id,
+                config.local_only,
+                None,
+                next_port(config.port, 2),
+            )?
+            .0,
         ),
         (None, Some(_)) => None,
     };
@@ -180,6 +197,7 @@ pub(in crate::engine) async fn take_over(
         &call,
         &addrs,
         &relay,
+        configured.is_some(),
         false,
         config.local_only,
         &shared,
@@ -212,8 +230,10 @@ pub(in crate::engine) async fn take_over(
         router,
         relay_router,
         ports,
+        v6_opened: v6_port.is_none().then_some(false),
         v6_port,
         rendezvous6,
+        relay_v6_open: configured.is_some(),
         relay_v6_port,
         own_room,
         apart: Unregistered::default(),

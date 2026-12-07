@@ -385,6 +385,7 @@ fn invitation(view: &mut CallView, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         waiting::code(view, ui);
         waiting::controls(view, ui);
+        crate::screens::invite::way_in(ui, &view.call.way_in);
     });
 }
 

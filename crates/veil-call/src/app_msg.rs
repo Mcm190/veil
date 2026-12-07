@@ -46,6 +46,8 @@
 //!   pinned host, [`AppMessage::Mute`] only from the host or a device the host lists as a
 //!   moderator, and [`AppMessage::Moderate`] is a request the host checks and carries out
 //!   through its own admission and removal path. Nothing here admits or removes by itself.
+//! - [`AppMessage::Verify`] only asks or answers; it never marks anyone verified
+//!   (`app_msg/verify.rs`).
 
 use std::fmt;
 
@@ -53,6 +55,9 @@ use serde::{Deserialize, Serialize};
 use veil_net::control::MAX_APP_LEN;
 use veil_security::frame::{BINDING_LEN, FrameSender, HEADER_LEN, ID_LEN, TAG_LEN, frame_id};
 use veil_security::{Identity, PublicId};
+
+mod verify;
+pub use verify::VerifyStep;
 
 /// The longest display name, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
@@ -98,6 +103,13 @@ pub enum AppMessage {
     /// A moderator asks the host to act. The host carries it out only if the signed sender is
     /// one of its moderators now, through the same path as its own choice.
     Moderate(Moderation),
+    /// Asks the device with key `to` to compare safety numbers with the sender, or answers
+    /// such an ask. `number` is the 60 digits the sender's Veil shows for the two of them.
+    Verify {
+        to: [u8; 32],
+        step: VerifyStep,
+        number: String,
+    },
 }
 
 /// What a moderator can ask the host to do, by device key.
@@ -186,6 +198,7 @@ impl AppMessage {
         let (text, max, allow_breaks) = match self {
             Self::Name(text) => (text, MAX_NAME_CHARS, false),
             Self::Hand(_) | Self::Mute(_) | Self::Moderate(_) => return Ok(()),
+            Self::Verify { number, .. } => return verify::check_number(number),
             Self::Moderators(devices) => return within(devices, MAX_MODERATORS),
             Self::Waiting(devices) => return within(devices, MAX_LISTED_WAITING),
             Self::Chat(text) | Self::Post { text, .. } => (text, MAX_CHAT_CHARS, true),

@@ -51,6 +51,7 @@ use crate::relay_field::RelayAddrs;
 use crate::relay_places::RelayPlaces;
 
 /// How this participant registers in the call's rendezvous room.
+#[derive(Clone)]
 pub(crate) enum Seat {
     /// The host: opens the room and keeps its allow list current.
     Host(watch::Receiver<Allowed>),

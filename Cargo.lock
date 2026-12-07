@@ -3357,6 +3357,7 @@ checksum = "74b7c5390f477482f001bc354d6571a70db7e4f8d5288e860c45521fbce11394"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -5174,7 +5175,7 @@ dependencies = [
 
 [[package]]
 name = "veil-android"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "veil-app",
  "winit",
@@ -5182,7 +5183,7 @@ dependencies = [
 
 [[package]]
 name = "veil-app"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "apple-native-keyring-store",
  "chacha20poly1305",
@@ -5217,7 +5218,7 @@ dependencies = [
 
 [[package]]
 name = "veil-call"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -5234,7 +5235,7 @@ dependencies = [
 
 [[package]]
 name = "veil-forward"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "postcard",
@@ -5248,7 +5249,7 @@ dependencies = [
 
 [[package]]
 name = "veil-group"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -5270,7 +5271,7 @@ dependencies = [
 
 [[package]]
 name = "veil-media"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "android-activity",
  "ashpd",
@@ -5309,7 +5310,7 @@ dependencies = [
 
 [[package]]
 name = "veil-net"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "base64",
  "bytes",
@@ -5329,7 +5330,7 @@ dependencies = [
 
 [[package]]
 name = "veil-node"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "serde",
  "tokio",
@@ -5344,7 +5345,7 @@ dependencies = [
 
 [[package]]
 name = "veil-portmap"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "getrandom 0.4.3",
  "tokio",
@@ -5353,7 +5354,7 @@ dependencies = [
 
 [[package]]
 name = "veil-probe"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "tokio",
  "veil-call",
@@ -5366,7 +5367,7 @@ dependencies = [
 
 [[package]]
 name = "veil-rendezvous"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -5380,7 +5381,7 @@ dependencies = [
 
 [[package]]
 name = "veil-security"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -5396,7 +5397,7 @@ dependencies = [
 
 [[package]]
 name = "veil-topology"
-version = "0.1.18"
+version = "0.1.19"
 
 [[package]]
 name = "vello_common"
@@ -6259,23 +6260,24 @@ dependencies = [
 
 [[package]]
 name = "xcap"
-version = "0.9.10"
+version = "0.9.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e833d39f662982a09608f2550fd4036725f98d78738e40fa7206a26258b06384"
+checksum = "ba87463fc0a904e360fbdc53eaa97f08d133f4ec5d04052a4ec73af0979dfae4"
 dependencies = [
  "ashpd",
+ "block2 0.6.2",
  "dispatch2",
  "image",
  "libwayshot-xcap",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
- "objc2-av-foundation",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
  "percent-encoding",
  "pipewire",
  "pollster",

@@ -831,9 +831,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -1066,7 +1066,7 @@ checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "veil-call"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "veil-forward"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "postcard",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "veil-group"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -1129,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "veil-net"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "base64",
  "bytes",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "veil-portmap"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "getrandom 0.4.3",
  "tokio",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "veil-rendezvous"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "bytes",
  "quinn",
@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "veil-security"
-version = "0.1.17"
+version = "0.1.19"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "veil-topology"
-version = "0.1.17"
+version = "0.1.19"
 
 [[package]]
 name = "wasi"

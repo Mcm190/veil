@@ -87,7 +87,9 @@ mesh through four people and forwarded above that. Guests normally just use the 
 
 Environment variables override saved fields: `VEIL_RENDEZVOUS`, `VEIL_FORWARDER`,
 `VEIL_ADVERTISE` (comma-separated literal `IP:PORT` addresses) and `VEIL_PORT` (a fixed
-local UDP port). The Connection screen shows overrides. Node settings accept DNS names;
+local UDP port). With a fixed port P, the host's own rendezvous uses P+1 and its own
+forwarder P+2, so a firewall allows one range, e.g. `ufw allow 47800:47802/udp`. If one of
+those is taken, it uses a free port and veil.log says so. The Connection screen shows overrides. Node settings accept DNS names;
 advertised direct addresses must be literal IP addresses.
 
 Check People and call stats for reachability and link paths. A node refusing your host key

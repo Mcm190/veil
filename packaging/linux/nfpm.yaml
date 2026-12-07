@@ -1,4 +1,4 @@
-# .deb and .rpm packages (nfpm: https://nfpm.goreleaser.com), made by package.sh, which stages
+# .deb, .rpm and Arch (.pkg.tar.zst) packages (nfpm: https://nfpm.goreleaser.com), made by package.sh, which stages
 # the file tree, puts its path in place of ${STAGE} (nfpm does not expand variables in `src`)
 # and exports VERSION and NFPM_ARCH. Modelled on ArtCraft's packaging/linux/nfpm.yaml.
 name: veil
@@ -62,6 +62,24 @@ overrides:
       - libXi.so.6()(64bit)
       - (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
       - (dejavu-sans-fonts or dejavu-fonts)
+  archlinux:
+    # Arch package names. The programs are built against glibc 2.39, older than Arch's.
+    depends:
+      - glibc
+      - gcc-libs
+      - alsa-lib
+      - libxkbcommon
+      - libxkbcommon-x11
+      - wayland
+      - libx11
+      - libxcb
+      - libpipewire
+      - libglvnd
+      - mesa
+      - libxcursor
+      - libxi
+      - vulkan-icd-loader
+      - ttf-font
 
 contents:
   - src: ${STAGE}/usr/bin/veil-app
@@ -76,3 +94,6 @@ contents:
   - src: ${STAGE}/usr/share/
     dst: /usr/share/
     type: tree
+
+archlinux:
+  packager: Veil maintainers <noreply@github.com>

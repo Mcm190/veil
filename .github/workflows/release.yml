@@ -10,7 +10,7 @@
 # |---|---|---|
 # | Windows x64 | `.msi` (for all users, adds the "Veil" firewall rule), `-portable.zip` | packaging/windows/package.ps1 |
 # | macOS (Apple Silicon and Intel) | `.dmg` with Veil.app, `.tar.gz` with veil-node and veil-probe | packaging/macos/package.sh |
-# | Linux x64 | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | packaging/linux/package.sh |
+# | Linux x64 | `.AppImage`, `.deb`, `.rpm`, `.pkg.tar.zst` (Arch), `.tar.gz` | packaging/linux/package.sh |
 # | Android (ARM64 phones) | `.apk`, signed with Veil's Android release key | packaging/android/package.ps1 |
 #
 # The packaging follows ArtCraft's (see its packaging/ folders). Signing secrets, all
@@ -281,6 +281,7 @@ jobs:
           set -euo pipefail
           dpkg-deb --info dist/*.deb
           dpkg-deb --contents dist/*.deb | grep -E 'usr/bin/veil-app$'
+          tar --zstd -tf dist/*.pkg.tar.zst | grep -E '^usr/bin/veil-app$'
           ldd target/release/veil-app
           chmod +x dist/*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 dist/*.AppImage --appimage-version
@@ -384,6 +385,7 @@ jobs:
             "veil-$VERSION-linux-x64.AppImage"
             "veil-$VERSION-linux-x64.deb"
             "veil-$VERSION-linux-x64.rpm"
+            "veil-$VERSION-linux-x64.pkg.tar.zst"
             "veil-$VERSION-linux-x64.tar.gz"
           )
           if [ "$ANDROID_SIGNED" = true ]; then expected+=("veil-$VERSION-android-arm64.apk"); fi

@@ -177,7 +177,7 @@ impl Help {
                             "Public IP:PORT addresses guests can dial directly. Separate multiple addresses with commas. They appear first in your invitation."
                         }
                         Field::Port => {
-                            "A fixed UDP port for hosting. Use 1 to 65535, or leave blank to choose a free port. Needed for manual router port forwarding."
+                            "A fixed UDP port for hosting. Use 1 to 65535, or leave blank to choose a free port. Your own rendezvous and forwarder use the next two ports, so allow all three in a firewall or router."
                         }
                     },
                 )

@@ -1,6 +1,7 @@
 //! The host's loop, shared by the person who started the call and a member who took over in
 //! a persistent call (`successor.rs`). `host.rs` sets it up; this runs it until the call
-//! ends for this device.
+//! ends for this device. After each router, pinhole, address and outside-check answer it
+//! shows the host's Way in again (`way_in.rs`).
 //!
 //! Persistent calls (ADR 0010): Leave, quitting and closing the window count as Automatic.
 //! The handover runs on a task of its own, so media and the lobby keep going while the
@@ -8,7 +9,7 @@
 //! the leave dialog that fails leaves this device host and says so.
 
 use std::collections::HashMap;
-use std::net::{Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ use tokio::task::JoinHandle;
 use veil_call::host::{Choice, HandoverFailure};
 use veil_call::{CallNode, HostEvent, HostHandle, RelayAddrs};
 use veil_net::NodeAddr;
+use veil_net::family::is_global_v6;
 use veil_security::PublicId;
 
 use super::apart::{OwnRoom, Unregistered};
@@ -32,10 +34,11 @@ use crate::engine::reach::Reachability;
 use crate::engine::router::{Event, PortStatus, Router};
 use crate::engine::session::Session;
 use crate::engine::view::{Knocker, Shared};
+use crate::engine::way_in;
 use crate::engine::{Command, short};
 use crate::diagnostics::{Problem, State, Step};
 use crate::model::handover::{Bar, Stage, Successor};
-use crate::model::Action;
+use crate::model::{Action, Reachable};
 
 /// Everything the host's loop needs. Built by `host::run`, or by `successor::take_over`.
 pub(in crate::engine) struct Hosting {
@@ -62,10 +65,15 @@ pub(in crate::engine) struct Hosting {
     pub relay_router: Option<Router>,
     pub ports: PortStatus,
     pub v6_port: Option<V6Port>,
+    /// Whether the call's IPv6 pinhole opened: `None` while asking, `Some(false)` when not asked.
+    pub v6_opened: Option<bool>,
     /// The public IPv6 address the host's own rendezvous listens on, if it does.
     pub rendezvous6: Option<Ipv6Addr>,
     /// That rendezvous port's IPv6 pinhole, asked for with the call's.
     pub relay_v6_port: Option<V6Port>,
+    /// Whether the rendezvous' IPv6 address has a Way in: its pinhole opened, or it is set in
+    /// Settings (`invites::can_shorten`).
+    pub relay_v6_open: bool,
     /// The host's own rendezvous room, when it runs one (`apart.rs`).
     pub own_room: Option<OwnRoom>,
     pub apart: Unregistered,
@@ -91,6 +99,45 @@ async fn handed(handing: &mut Option<Handing>) -> Result<PublicId, HandoverFailu
 }
 
 impl Hosting {
+    /// Makes and shows a fresh invite.
+    async fn invite(&mut self) {
+        self.expires = new_invite(
+            &self.host,
+            &self.call,
+            &self.addrs,
+            &self.relay,
+            self.relay_v6_open,
+            self.until_end,
+            self.config.local_only,
+            &self.shared,
+        )
+        .await;
+    }
+
+    /// Shows the host's Way in under the invite and in the connection report.
+    fn show_way_in(&self) {
+        let inputs = way_in::Inputs {
+            local_only: self.config.local_only,
+            public_rendezvous: self.configured.is_some(),
+            by_hand: !self.config.advertise.is_empty(),
+            open_port: self.config.open_port,
+            port_opened: self.ports.call_opened(),
+            v6: self
+                .addrs
+                .iter()
+                .any(|a| matches!(a.ip(), IpAddr::V6(ip) if is_global_v6(ip))),
+            pinhole_opened: self.v6_opened,
+            checking: matches!(self.reach.shown(), Reachable::Checking),
+            checked: matches!(self.reach.shown(), Reachable::Yes(_)),
+        };
+        // With port opening on, the router was asked, so a port that did not open has a guide.
+        let guide = || self.ports.call_guide().unwrap_or_default().to_string();
+        let state = way_in::way_in(&inputs, guide);
+        self.shared
+            .diagnose(|d| d.set(Step::WayIn, way_in::evidence(&state)));
+        self.shared.update(|view| view.way_in = state);
+    }
+
     fn start_handover(&mut self, handing: &mut Option<Handing>, pick: Option<u32>, leaving: bool) {
         if handing.is_some() {
             return;
@@ -163,6 +210,7 @@ impl Hosting {
             view.hosting = true;
             view.handover.persistent = self.persistent;
         });
+        self.show_way_in();
         let local_only = self.config.local_only;
         // Once the interface lets go (quitting), only a handover is left to finish.
         let mut listening = true;
@@ -190,7 +238,7 @@ impl Hosting {
                     // A fresh link with the chosen lifetime; one already sent keeps its own.
                     Some(Command::Act(Action::InviteUntilEnd(chosen))) => {
                         self.until_end = chosen;
-                        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                        self.invite().await;
                     }
                     Some(Command::Act(action)) => moderated::act(&self.host, &mut self.session, &mut knocks, action).await,
                 },
@@ -227,7 +275,7 @@ impl Hosting {
                     Some(HostEvent::Entered(device)) => {
                         crate::note!("call: {} came in with the lobby off", short(&device));
                         self.shared.update(|view| view.invites_used = view.invites_used.saturating_add(1));
-                        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                        self.invite().await;
                     }
                     // Joins and leaves go to the log, so a call across networks shows when the
                     // host heard of each.
@@ -318,7 +366,8 @@ impl Hosting {
                     if current != self.addrs {
                         self.addrs = current;
                         publish_addresses(&self.host, &self.addrs).await;
-                        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                        self.invite().await;
+                        self.show_way_in();
                         pending_plan = checked_plan(&self.host, &self.call, &mut self.session, &roster, me,
                             &self.addrs, &peer_addrs, self.forwarder, &mut request, &mut forwarded).await;
                     }
@@ -352,8 +401,9 @@ impl Hosting {
                             view.reach = reach;
                         }
                     });
+                    self.show_way_in();
                     if self.ports.settled() {
-                        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                        self.invite().await;
                     }
                 }
                 event = next_router(&mut self.relay_router) => {
@@ -371,29 +421,40 @@ impl Hosting {
                     let ports = self.ports.view();
                     self.shared.update(|view| view.router = ports);
                     if self.ports.settled() {
-                        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                        self.invite().await;
                     }
                 }
                 // The link shown always works: one that ran out unused is replaced.
                 () = until(self.expires) => {
-                    self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, local_only, &self.shared).await;
+                    self.invite().await;
                 }
                 // Whether or not the pinhole opened, the IPv6 address can be checked now.
-                _ = next_v6(&mut self.v6_port) => {
+                opened = next_v6(&mut self.v6_port) => {
+                    self.v6_opened = Some(opened);
                     if self.at6.is_some_and(|at| check(&mut self.reach, &self.call, self.configured6, at)) {
                         let reach = self.reach.shown();
                         self.shared.update(|view| view.reach = reach);
                     }
+                    self.show_way_in();
                 }
-                // Logged and renewed only: whether guests reach the call is checked above.
+                // Whether guests reach the call is checked above; an open pinhole lets the
+                // link be short (`invites::can_shorten`).
                 // shortcut: a refused rendezvous pinhole is logged, not shown in People as
                 // `RouterPort::GuestsApart` is for IPv4. Show it there if it proves common.
                 opened = next_v6(&mut self.relay_v6_port) => {
-                    if !opened {
+                    if opened {
+                        self.relay_v6_open = true;
+                        if self.ports.settled() {
+                            self.invite().await;
+                        }
+                    } else {
                         crate::note!("rendezvous: no IPv6 pinhole, so guests on IPv6 may not reach each other");
                     }
                 }
-                verdict = self.reach.next() => self.shared.update(|view| view.reach = verdict),
+                verdict = self.reach.next() => {
+                    self.shared.update(|view| view.reach = verdict);
+                    self.show_way_in();
+                }
             }
             moderated::carry_out(&self.host, &mut self.session, &mut knocks).await;
         };
@@ -425,6 +486,6 @@ impl Hosting {
             }
         });
         // The knock used the invite's token: give out a fresh one.
-        self.expires = new_invite(&self.host, &self.call, &self.addrs, &self.relay, self.until_end, self.config.local_only, &self.shared).await;
+        self.invite().await;
     }
 }

@@ -29,7 +29,9 @@
 //! - Each invite has a one-time token, so a fresh one is made after every knock, and after
 //!   every entry while the host has the lobby off (`HostEvent::Entered`).
 //! - The link shown is short when the rendezvous can hold it and reaches as far as the call
-//!   (`invites::can_shorten`). The full link is always kept beside it.
+//!   (`invites::can_shorten`): its IPv6 address counts only once its pinhole opened. The full
+//!   link is always kept beside it.
+//! - The host's Way in (`way_in.rs`) is shown under the invite and in the connection report.
 //! - The rendezvous sees addresses and a room hash only, never keys or media
 //!   (`docs/ARCHITECTURE.md` section 2), and lives exactly as long as the call. The forwarder
 //!   sees sealed frames only, and admits only devices on the host's signed roster ticket.
@@ -207,6 +209,7 @@ pub async fn run(
         &call,
         &addrs,
         &relay,
+        configured.is_some(),
         until_end,
         config.local_only,
         &shared,
@@ -287,8 +290,10 @@ pub async fn run(
         router,
         relay_router,
         ports,
+        v6_opened: v6_port.is_none().then_some(false),
         v6_port,
         rendezvous6,
+        relay_v6_open: configured.is_some(),
         relay_v6_port,
         own_room,
         apart: apart::Unregistered::default(),
@@ -465,13 +470,15 @@ fn own_server(
 }
 
 /// The link to show for `full`: a short one when that works as well, otherwise `full` itself.
+/// `v6_open` as for `invites::can_shorten`.
 async fn shortened(
     call: &CallNode,
     addrs: &[SocketAddr],
     relay: &RelayAddrs,
+    v6_open: bool,
     full: &str,
 ) -> String {
-    if !invites::can_shorten(addrs, &relay.addrs) {
+    if !invites::can_shorten(addrs, &relay.addrs, v6_open) {
         return full.to_string();
     }
     call.shorten_invite(relay, full).await.unwrap_or_else(|e| {
@@ -482,13 +489,15 @@ async fn shortened(
 
 /// Makes a fresh invite link that works for an hour or `until_end`, and shows it. Returns
 /// when to look again: the link's expiry, or a minute from now if no link could be made
-/// (logged), so a failure is retried without spinning.
+/// (logged), so a failure is retried without spinning. `relay_v6_open` as for
+/// `invites::can_shorten`.
 #[allow(clippy::too_many_arguments)]
 async fn new_invite(
     host: &HostHandle,
     call: &CallNode,
     addrs: &[SocketAddr],
     relay: &RelayAddrs,
+    relay_v6_open: bool,
     until_end: bool,
     local_only: bool,
     shared: &Shared,
@@ -501,7 +510,7 @@ async fn new_invite(
             let link = if local_only {
                 full.clone()
             } else {
-                shortened(call, addrs, relay, &full).await
+                shortened(call, addrs, relay, relay_v6_open, &full).await
             };
             shared.update(|view| {
                 view.invite = link;

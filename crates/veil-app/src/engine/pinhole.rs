@@ -10,7 +10,9 @@
 //! - [`V6Port::next`] is cancel-safe for `tokio::select!`: a renewal interrupted half way is
 //!   simply tried again.
 //! - A pinhole that fails or stops renewing is logged only. People keeps showing the IPv4
-//!   port; the reachability check shows whether IPv6 guests can dial in.
+//!   port; the reachability check shows whether IPv6 guests can dial in. Whether the first
+//!   answer opened it counts toward the host's Way in (`way_in.rs`) and, for the host's own
+//!   rendezvous, whether the link can be short (`invites::can_shorten`).
 
 use std::net::Ipv6Addr;
 

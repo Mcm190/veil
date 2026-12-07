@@ -6,7 +6,8 @@
 //! - No link outlives the call: the lobby that accepts its token lives in the host's memory
 //!   and ends with the call, whatever the expiry inside the link says.
 //! - The link shown is never expired: one that runs out is replaced (`expired`).
-//! - A short link is offered only if it reaches as far as the full one (`can_shorten`).
+//! - A short link is offered only if it reaches as far as the full one (`can_shorten`): the
+//!   rendezvous counts as public only where it has a Way in (GLOSSARY.md).
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -36,12 +37,15 @@ pub fn now_unix() -> u64 {
 /// Whether a short link would work for everyone the full link works for. A short link is
 /// fetched from the rendezvous alone, so if the call can be reached from the internet but the
 /// rendezvous cannot (its port did not open), only the full link reaches those guests.
-pub fn can_shorten(call: &[SocketAddr], rendezvous: &[SocketAddr]) -> bool {
-    let public = |addrs: &[SocketAddr]| addrs.iter().any(|a| is_public(a.ip()));
-    !public(call) || public(rendezvous)
+/// The rendezvous' public IPv6 address counts only when `v6_open`: its pinhole opened, or the
+/// rendezvous is set in Settings. A router-mapped IPv4 address is listed only once opened.
+pub fn can_shorten(call: &[SocketAddr], rendezvous: &[SocketAddr], v6_open: bool) -> bool {
+    let public = |a: &SocketAddr| is_public(a.ip());
+    let open = |a: &&SocketAddr| v6_open || a.ip().to_canonical().is_ipv4();
+    !call.iter().any(public) || rendezvous.iter().filter(open).any(public)
 }
 
-fn is_public(ip: IpAddr) -> bool {
+pub(super) fn is_public(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => veil_portmap::addr::is_public(ip),
         IpAddr::V6(ip) => {
@@ -63,13 +67,34 @@ mod tests {
         let addr = |text: &str| -> SocketAddr { text.parse().unwrap() };
         let (lan, lan2) = (addr("192.168.1.20:7710"), addr("192.168.1.20:5000"));
         let (public, public2) = (addr("81.2.69.160:7710"), addr("81.2.69.160:5000"));
-        assert!(can_shorten(&[lan], &[lan2]), "the same network either way");
-        assert!(can_shorten(&[public, lan], &[public2, lan2]), "both opened");
-        assert!(can_shorten(&[lan], &[public2]), "a public rendezvous");
-        assert!(!can_shorten(&[public, lan], &[lan2]), "its port did not open");
+        assert!(
+            can_shorten(&[lan], &[lan2], false),
+            "the same network either way"
+        );
+        assert!(
+            can_shorten(&[public, lan], &[public2, lan2], false),
+            "both opened"
+        );
+        assert!(
+            can_shorten(&[lan], &[public2], false),
+            "a public rendezvous"
+        );
+        assert!(
+            !can_shorten(&[public, lan], &[lan2], false),
+            "its port did not open"
+        );
         let v6 = addr("[2001:db8::1]:7710");
-        assert!(!can_shorten(&[v6], &[lan2]));
-        assert!(can_shorten(&[addr("[fe80::1]:7710")], &[lan2]));
+        assert!(!can_shorten(&[v6], &[lan2], false));
+        assert!(can_shorten(&[addr("[fe80::1]:7710")], &[lan2], false));
+        let v6_relay = addr("[2001:db8::1]:5000");
+        assert!(
+            !can_shorten(&[v6, lan], &[v6_relay, lan2], false),
+            "an unconfirmed IPv6 rendezvous gives the full link"
+        );
+        assert!(
+            can_shorten(&[v6, lan], &[v6_relay, lan2], true),
+            "its pinhole opened"
+        );
     }
 
     #[test]

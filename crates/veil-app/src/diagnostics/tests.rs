@@ -172,3 +172,29 @@ fn a_full_call_is_not_reported_as_a_generic_retryable_failure() {
     assert_eq!(problem.label(), "The call is full");
     assert!(problem.action().contains("until a seat is free"));
 }
+
+#[test]
+fn a_missing_way_in_heads_the_report_only_when_nothing_else_failed() {
+    let mut report = Report::default();
+    report.set(Step::WayIn, State::Failed(Problem::NoWayIn));
+    assert_eq!(report.problem, Some(Problem::NoWayIn));
+    assert_eq!(Problem::NoWayIn.label(), "No way in for guests outside");
+    assert_eq!(State::Failed(Problem::NoWayIn).label(), "None found");
+    assert_eq!(State::Failed(Problem::Ipv6Only).label(), "IPv6 only");
+    report.set(Step::Socket, State::Failed(Problem::NetworkDenied));
+    assert_eq!(
+        report.problem,
+        Some(Problem::NetworkDenied),
+        "an earlier step's failure"
+    );
+    assert!(Problem::NoWayIn.way_in() && !Problem::Other.way_in());
+}
+
+#[test]
+fn a_capture_problem_outranks_a_missing_way_in() {
+    let mut snapshot = example();
+    snapshot.report.set(Step::WayIn, State::Failed(Problem::NoWayIn));
+    assert_eq!(snapshot.problem(), Some(Problem::NoWayIn));
+    snapshot.camera = Capture::PermissionDenied;
+    assert_eq!(snapshot.problem(), Some(Problem::PermissionDenied));
+}

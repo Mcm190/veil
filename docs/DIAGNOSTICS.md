@@ -16,6 +16,12 @@ result; an already captured report remains a historical snapshot of its recorded
   It does not prove registration, hosting permission or admission.
 - **Permission to host** is confirmed by successful host registration. An authenticated
   `NotAllowed` refusal says this device needs an operator grant; guests still need admission.
+- **Way in** (host only) says whether guests outside the host's network can reach the call:
+  Confirmed (a public rendezvous, a router port or an address set by hand), **IPv6 only**
+  (guests without IPv6 cannot join), or **None found**. It is Not needed for guests and Local
+  only calls, and Waiting until the router and any outside check have answered. As the
+  report's problem it reads "No way in for guests outside", and only when nothing else
+  failed.
 - **Invitation**, **Host connection**, **Host admission** and **Call membership** describe
   separate stages. Not observed means no confirming event was recorded.
 - Recovery is explicit; host ending, removal and recovery failure are different outcomes.

@@ -120,6 +120,27 @@ pub enum Reachable {
     No(String),
 }
 
+/// For a host: whether guests outside its network can reach the call, its Way in
+/// (GLOSSARY.md, `engine/way_in.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WayIn {
+    /// A Local only call, or not hosting.
+    #[default]
+    NotNeeded,
+    /// The router has not answered yet.
+    Checking,
+    /// An IPv4 or relay Way in: a public rendezvous, a router port, or an address set by hand.
+    Confirmed,
+    /// Only the host's public IPv6 address; `confirmed` when its pinhole opened or an outside
+    /// check reached it. `guide` as for `NoneFound`.
+    Ipv6Only {
+        confirmed: bool,
+        guide: Option<String>,
+    },
+    /// No Way in. The router guide, or `None` when Veil's port opening is off.
+    NoneFound(Option<String>),
+}
+
 /// A host's decision, chat, a reaction or your hand, queued for the engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -193,6 +214,7 @@ pub struct Call {
     pub status: CallStatus,
     pub router: RouterPort,
     pub reach: Reachable,
+    pub way_in: WayIn,
     /// For a host: the rendezvous server it uses is not answering, and Veil keeps trying.
     pub server_down: bool,
     /// For a host: someone in the call never reached its own rendezvous, so the others cannot
@@ -256,6 +278,7 @@ impl Call {
             status: CallStatus::Connecting,
             router: RouterPort::Off,
             reach: Reachable::Unknown,
+            way_in: WayIn::NotNeeded,
             server_down: false,
             members_apart: false,
             outbox: Vec::new(),

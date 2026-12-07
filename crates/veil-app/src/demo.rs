@@ -83,6 +83,7 @@ pub fn call(your_name: &str, is_host: bool, now: Instant) -> Call {
         status: crate::model::CallStatus::Live,
         router: crate::model::RouterPort::Off,
         reach: crate::model::Reachable::Unknown,
+        way_in: crate::model::WayIn::NotNeeded,
         server_down: false,
         members_apart: false,
         outbox: Vec::new(),

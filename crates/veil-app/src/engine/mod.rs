@@ -47,6 +47,7 @@ mod video_in;
 mod video_out;
 mod view;
 pub(crate) mod wanted;
+mod way_in;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -241,7 +242,7 @@ impl Engine {
                 report.ended = true;
                 if report.end.is_none() {
                     report.end = Some(if left { End::Left } else { End::Failed });
-                    if !left && report.problem.is_none() {
+                    if !left && report.problem.is_none_or(Problem::way_in) {
                         report.problem = Some(Problem::Other);
                     }
                 }

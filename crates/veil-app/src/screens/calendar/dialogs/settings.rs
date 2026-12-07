@@ -26,7 +26,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     ui,
                     "calendar-work-start",
                     &mut draft.work_start,
-                    0..=draft.work_end - 1,
+                    0..=draft.work_end.saturating_sub(1).min(23),
                     draft.twelve_hour,
                 );
                 ui.label("to");
@@ -34,7 +34,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     ui,
                     "calendar-work-end",
                     &mut draft.work_end,
-                    draft.work_start + 1..=24,
+                    draft.work_start.min(23) + 1..=24,
                     draft.twelve_hour,
                 );
             });

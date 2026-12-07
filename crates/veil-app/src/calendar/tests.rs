@@ -208,7 +208,7 @@ fn a_long_uid_is_skipped_not_cut_and_a_repeat_still_updates() {
     let mut store = Store::open(None);
     let event = |uid: &str, title: &str| {
         format!(
-            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nORGANIZER:mailto:host@example.org\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n"
         )
     };
     let long = "u".repeat(MAX_UID);

@@ -55,7 +55,7 @@ impl Store {
         let before = self.events.clone();
         let mut moved = HashSet::new();
         let mut full = false;
-        let mut different_organizer = false;
+        let mut unmatched_organizer = false;
         for mut incoming in file.events {
             let uid = incoming.uid.trim();
             if uid.chars().count() > MAX_UID || uid.chars().any(char::is_control) {
@@ -78,7 +78,7 @@ impl Store {
             match same {
                 Some(index) if hosting(&self.events[index]) => report.skipped += 1,
                 Some(index) if !same_organizer(&self.events[index], &incoming) => {
-                    different_organizer = true;
+                    unmatched_organizer = true;
                     report.skipped += 1;
                 }
                 Some(index) => {
@@ -106,11 +106,11 @@ impl Store {
                 }
             }
         }
-        if different_organizer {
+        if unmatched_organizer {
             report.notes.insert(
                 0,
                 String::from(
-                    "An update was skipped because its organizer differs from the saved meeting.",
+                    "An update was skipped because it does not have a matching organizer.",
                 ),
             );
         }
@@ -194,7 +194,6 @@ fn zone_label(zone: Zone, offset_minutes: i32) -> String {
 /// Compare organizer metadata to prevent accidental UID collisions across organizers.
 fn same_organizer(previous: &Event, incoming: &Event) -> bool {
     match (&previous.organizer, &incoming.organizer) {
-        (None, None) => true,
         (Some(a), Some(b)) if a.email.is_empty() && b.email.is_empty() => a.name == b.name,
         (Some(a), Some(b)) => a.email.eq_ignore_ascii_case(&b.email),
         _ => false,

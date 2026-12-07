@@ -19,6 +19,7 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
     }
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let now = mailcraft_time::now();
+    let here = calendar::zone();
     let due = app.calendar.due(now).into_iter().next();
     let mut selected = None;
     ui.add_space(8.0);
@@ -32,12 +33,14 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
         }
         let meetings = app
             .calendar
-            .upcoming_today(calendar::zone().wall(now))
-            .filter(|meeting| {
+            .remaining_today(now, here)
+            .filter(|(meeting, _)| {
                 due.as_ref()
                     .is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
             });
-        let meetings: Vec<_> = meetings.take(3 - usize::from(due.is_some())).collect();
+        let today = here.wall(now).date;
+        let capsule_is_today = due.as_ref().is_some_and(|due| due.start.date == today);
+        let meetings: Vec<_> = meetings.take(3 - usize::from(capsule_is_today)).collect();
         ui.horizontal(|ui| {
             if !meetings.is_empty() {
                 ui.label(RichText::new("Today").small().color(T.dim));
@@ -49,14 +52,16 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
                 }
             });
         });
-        for shown in meetings {
+        for (shown, in_progress) in meetings {
             ui.horizontal(|ui| {
+                let when = if in_progress {
+                    String::from("In progress")
+                } else {
+                    shown.at.start.time_short(app.calendar.settings.twelve_hour)
+                };
                 ui.add_sized(
                     vec2(65.0, 22.0),
-                    egui::Label::new(
-                        RichText::new(shown.at.start.time_short(app.calendar.settings.twelve_hour))
-                            .color(T.dim),
-                    ),
+                    egui::Label::new(RichText::new(when).small().color(T.dim)),
                 );
                 let title = egui::Button::new(RichText::new(&shown.event.title).color(T.text))
                     .frame(false)
@@ -104,7 +109,7 @@ fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) {
                         open_meeting(app, due.id, due.day, due.start.date);
                     }
                 }
-                let when = countdown(due, now);
+                let when = countdown(due.starts_at, now);
                 ui.label(RichText::new(when).small().color(T.dim));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(
@@ -128,7 +133,7 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
         return;
     };
     let width = ui.available_width().min(245.0);
-    let label = format!("{} · {}", due.title, countdown(&due, now));
+    let label = format!("{} · {}", due.title, countdown(due.starts_at, now));
     egui::Frame::new()
         .fill(theme::RAISED)
         .corner_radius(15)
@@ -145,14 +150,34 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
         });
 }
 
-fn countdown(due: &Due, now: Timestamp) -> String {
-    let seconds = due.starts_at - now;
-    if seconds > 24 * 60 * 60 {
-        format!("in {} days", (seconds + 86_399) / 86_400)
-    } else if seconds <= 0 {
-        String::from("Starting now")
-    } else {
-        let minutes = (seconds + 59) / 60;
-        format!("in {minutes} min")
+fn countdown(starts_at: Timestamp, now: Timestamp) -> String {
+    let seconds = starts_at - now;
+    if seconds <= 0 {
+        return String::from("Starting now");
+    }
+    let minutes = (seconds + 59) / 60;
+    match minutes {
+        1..=59 => format!("in {minutes} min"),
+        60..=1439 => format!("in {} h", (minutes + 30) / 60),
+        _ => {
+            let days = (seconds + 43_200) / 86_400;
+            let unit = if days == 1 { "day" } else { "days" };
+            format!("in {days} {unit}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::countdown;
+
+    #[test]
+    fn countdown_uses_units_that_fit_the_time_remaining() {
+        assert_eq!(countdown(0, 0), "Starting now");
+        assert_eq!(countdown(31, 0), "in 1 min");
+        assert_eq!(countdown(4 * 3_600, 0), "in 4 h");
+        assert_eq!(countdown(86_400, 0), "in 1 day");
+        assert_eq!(countdown(86_460, 0), "in 1 day");
+        assert_eq!(countdown(2 * 86_400, 0), "in 2 days");
     }
 }

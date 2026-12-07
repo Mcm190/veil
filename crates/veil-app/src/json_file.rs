@@ -12,8 +12,9 @@
 
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -85,15 +86,7 @@ pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn publish(path: &Path, bytes: &[u8], prefix: &str) -> Result<(), String> {
-    let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
-    let staging_name = format!("{prefix}{:032x}.new", u128::from_ne_bytes(nonce));
-    let temp = path.with_file_name(staging_name);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
+    let (temp, mut file) = create_stage(path, prefix).map_err(|why| why.to_string())?;
     let written = file
         .write_all(bytes)
         // On disk before the rename, so a crash never leaves the name on an empty file.
@@ -104,6 +97,34 @@ fn publish(path: &Path, bytes: &[u8], prefix: &str) -> Result<(), String> {
         return Err(e.to_string());
     }
     Ok(())
+}
+
+fn create_stage(path: &Path, prefix: &str) -> std::io::Result<(PathBuf, fs::File)> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok())
+        .unwrap_or_default();
+
+    for _ in 0..100 {
+        let count = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!("{prefix}{pid:08x}{time:016x}{count:016x}.new"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(why) if why.kind() == ErrorKind::AlreadyExists => continue,
+            Err(why) => return Err(why),
+        }
+    }
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        "No staging file name is available.",
+    ))
 }
 
 // Leave recent stages alone. A unique name is never reused, so even a writer suspended
@@ -146,9 +167,12 @@ fn matches_stage_name(destination: &str, prefix: &str, name: &str) -> bool {
         return false;
     };
     if let Some(nonce) = stem.strip_prefix(prefix) {
-        return nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit());
+        return matches!(nonce.len(), 32 | 40) && nonce.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    // Older builds used a PID, optionally followed by a numbered attempt.
+    // Older builds used the destination name alone, or added a PID and optional attempt.
+    if stem == destination {
+        return true;
+    }
     let Some(suffix) = stem
         .strip_prefix(destination)
         .and_then(|suffix| suffix.strip_prefix('.'))
@@ -168,7 +192,7 @@ mod tests {
     use super::*;
 
     fn age_stage(path: &Path) {
-        let modified = std::time::SystemTime::now() - STAGE_GRACE - Duration::from_secs(60);
+        let modified = SystemTime::now() - STAGE_GRACE - Duration::from_secs(60);
         fs::OpenOptions::new()
             .write(true)
             .open(path)
@@ -219,15 +243,17 @@ mod tests {
         let dir = scratch.path();
         let prefix = stage_prefix("x.json".as_ref());
         let old = dir.join(format!("{prefix}0123456789abcdef0123456789abcdef.new"));
+        let legacy = dir.join("x.json.new");
         let other = dir.join("other.json.12.new");
         let recent = dir.join("x.json.42.new");
-        for path in [&old, &other] {
+        for path in [&old, &legacy, &other] {
             fs::File::create(path).unwrap();
             age_stage(path);
         }
         fs::write(&recent, b"active").unwrap();
         write_bytes(dir, "x.json", b"published").unwrap();
         assert!(!old.exists());
+        assert!(!legacy.exists());
         assert!(other.exists());
         assert_eq!(fs::read(recent).unwrap(), b"active");
     }
@@ -241,11 +267,15 @@ mod tests {
         fs::write(dir.join("Other.ics"), b"other").unwrap();
         let occupied = dir.join(format!("Review.ics.{}.new", std::process::id()));
         fs::write(&occupied, b"existing sibling").unwrap();
+        let legacy = dir.join("Review.ics.new");
+        fs::write(&legacy, b"older sibling").unwrap();
+        age_stage(&legacy);
         age_stage(&occupied);
         write_path(&path, b"new").unwrap();
         assert_eq!(fs::read(path).unwrap(), b"new");
         assert_eq!(fs::read(dir.join("Other.ics")).unwrap(), b"other");
         assert_eq!(fs::read(occupied).unwrap(), b"existing sibling");
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+        assert_eq!(fs::read(legacy).unwrap(), b"older sibling");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 4);
     }
 }

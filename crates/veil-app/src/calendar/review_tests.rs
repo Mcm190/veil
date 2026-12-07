@@ -257,3 +257,58 @@ fn an_at_start_reminder_distinguishes_the_two_repeated_local_minutes() {
     store.dismiss(due[0].id, due[0].day);
     assert!(store.due_in(second, london).is_empty());
 }
+
+#[test]
+fn equal_uids_cannot_replace_an_organizerless_meeting() {
+    let ics = |title| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:shared\r\nDTSTART:20261207T090000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let mut store = Store::open(None);
+    assert_eq!(store.import(ics("Original").as_bytes()).unwrap().added, 1);
+    let update = store.import(ics("Replacement").as_bytes()).unwrap();
+    assert_eq!((update.added, update.updated, update.skipped), (0, 0, 1));
+    assert!(update.notes[0].contains("matching organizer"));
+    assert_eq!(store.events[0].title, "Original");
+}
+
+#[test]
+fn empty_attendees_do_not_take_the_place_of_valid_attendees() {
+    use mailcraft_model::{Address, Attendee};
+
+    let mut event = Event {
+        start: at(2026, 12, 7, 9, 0),
+        end: at(2026, 12, 7, 10, 0),
+        attendees: vec![Attendee::default(); MAX_PEOPLE],
+        ..Event::default()
+    };
+    event.attendees.extend((0..=MAX_PEOPLE).map(|n| Attendee {
+        address: Address::new(format!("Person {n}"), ""),
+        ..Attendee::default()
+    }));
+    let cleaned = store::clean_event(event, zone());
+    assert_eq!(cleaned.attendees.len(), MAX_PEOPLE);
+    assert_eq!(cleaned.attendees[0].address.name, "Person 0");
+}
+
+#[test]
+fn today_includes_meetings_in_progress_without_reminders() {
+    let mut store = Store::open(None);
+    let base = at(2026, 12, 7, 10, 15);
+    let today = zone();
+    for (title, start) in [("Ended", -60), ("Running", -15), ("Later", 30)] {
+        let plan = Draft {
+            reminder: None,
+            ..draft(title, base.add_minutes(start))
+        };
+        store.put(None, &plan, "Max").unwrap();
+    }
+    let now = today.instant(base);
+    assert!(store.due(now).is_empty());
+    let remaining: Vec<_> = store
+        .remaining_today(now, today)
+        .map(|(shown, in_progress)| (shown.event.title.as_str(), in_progress))
+        .collect();
+    assert_eq!(remaining, [("Running", true), ("Later", false)]);
+}

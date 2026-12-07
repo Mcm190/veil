@@ -63,6 +63,8 @@ pub fn save_file(
             #[allow(deprecated)]
             panel.setAllowedFileTypes(Some(&types));
             panel.setAllowsOtherFileTypes(false);
+            panel.setCanSelectHiddenExtension(false);
+            panel.setExtensionHidden(false);
         }
         panel.setNameFieldStringValue(&NSString::from_str(&suggested));
         if panel.runModal() != NSModalResponseOK {

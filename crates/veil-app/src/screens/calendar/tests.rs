@@ -125,6 +125,23 @@ fn a_work_week_preference_keeps_the_current_week() {
     view.apply_week_preference(&settings);
     assert_eq!(view.days, Days::WorkWeek);
     assert_eq!(view.date, sunday.add_days(1));
+    let wednesday = d(2026, 12, 9);
+    let mut weekday = View {
+        date: wednesday,
+        days: Days::Week,
+        ..View::default()
+    };
+    weekday.apply_week_preference(&settings);
+    assert_eq!((weekday.days, weekday.date), (Days::WorkWeek, wednesday));
+
+    let mut day = View {
+        date: sunday,
+        days: Days::Day,
+        ..View::default()
+    };
+    day.apply_week_preference(&settings);
+    assert_eq!((day.days, day.date), (Days::Day, sunday));
+
     go_to(&mut view, sunday, &settings);
     assert_eq!(view.days, Days::Day);
 }

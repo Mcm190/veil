@@ -3,13 +3,13 @@
 use super::{
     CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE, MAX_IMPORTED_MINUTES,
     MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, REMINDERS, Settings, Shown, Store,
-    clean_line, clean_notes, hosting, zone,
+    clean_line, clean_notes, hosting, sharing::occurrence_instants, zone,
 };
 use crate::json_file::LoadError;
 use mailcraft_model::{Address, Attendee, Event, Id, zoned};
-use mailcraft_time::{Date, DateTime, Zone};
+use mailcraft_time::{Date, DateTime, Timestamp, Zone};
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -28,17 +28,25 @@ impl Store {
         let Some(dir) = store.dir.clone() else {
             return store;
         };
-        let _lock = match lock_calendar(&dir) {
-            Ok(lock) => lock,
-            Err(why) if why.kind() == ErrorKind::NotFound => return store,
-            Err(why) => {
-                store.block(format!(
-                    "Your calendar could not be locked ({why}). Restart Veil to try again."
-                ));
-                return store;
-            }
+        // Atomic publication lets readers see a whole file without claiming the writer lock.
+        let mut loaded = read_calendar(&dir);
+        let _recovery_lock = if let Err(LoadError::Invalid(why)) = &loaded {
+            let lock = match lock_calendar(&dir) {
+                Ok(lock) => lock,
+                Err(locked) => {
+                    store.block(format!(
+                        "Your saved calendar could not be read ({why}) and recovery could not acquire the lock ({locked}). {FILE} was left in place. Restart Veil to retry recovery."
+                    ));
+                    return store;
+                }
+            };
+            // A writer may have replaced the file between the first read and taking the lock.
+            loaded = read_calendar(&dir);
+            Some(lock)
+        } else {
+            None
         };
-        match read_calendar(&dir) {
+        match loaded {
             Ok(CalendarLoad::UnsupportedVersion(version)) => store.block(format!(
                 "This version of Veil cannot open calendar format {version}. {FILE} was left in place."
             )),
@@ -229,10 +237,25 @@ impl Store {
             .collect()
     }
 
-    pub fn upcoming_today(&self, now: DateTime) -> impl Iterator<Item = Shown<'_>> {
-        self.between(now.date, now.date)
+    pub fn remaining_today(
+        &self,
+        now: Timestamp,
+        here: Zone,
+    ) -> impl Iterator<Item = (Shown<'_>, bool)> {
+        let today = here.wall(now).date;
+        let mut meetings: Vec<_> = self
+            .occurrences(today, today, here)
+            .filter_map(|shown| {
+                let at = shown.at;
+                let (start, end) =
+                    occurrence_instants(shown.event, at.day, (at.start, at.end), here);
+                (end > now).then_some((start, shown))
+            })
+            .collect();
+        meetings.sort_by_key(|(start, shown)| (*start, shown.event.id));
+        meetings
             .into_iter()
-            .filter(move |s| s.at.start.date == now.date && s.at.start >= now)
+            .map(move |(start, shown)| (shown, start <= now))
     }
 
     pub(super) fn occurrences(
@@ -282,7 +305,6 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
         *category = clean_line(category, MAX_TITLE);
     }
     event.categories.retain(|category| !category.is_empty());
-    event.attendees.truncate(MAX_PEOPLE);
     for address in event
         .attendees
         .iter_mut()
@@ -295,6 +317,7 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
     event
         .attendees
         .retain(|a| !a.address.name.is_empty() || !a.address.email.is_empty());
+    event.attendees.truncate(MAX_PEOPLE);
     event.organizer = event
         .organizer
         .filter(|a| !a.name.is_empty() || !a.email.is_empty());
@@ -357,13 +380,20 @@ fn lock_calendar(dir: &Path) -> io::Result<File> {
         .create(true)
         .truncate(false)
         .open(dir.join("calendar.lock"))?;
-    file.lock()?;
-    Ok(file)
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(io::Error::new(
+            ErrorKind::WouldBlock,
+            "Another Veil instance is using the calendar. Try again shortly.",
+        )),
+        Err(TryLockError::Error(why)) => Err(why),
+    }
 }
 
 /// Moves the unreadable `calendar.json` to the first free `calendar.json.bad`,
 /// `calendar.json.bad-2`, ... name, never over an earlier copy. Returns the name it got.
 fn set_aside(dir: &Path) -> Result<String, String> {
+    let source = dir.join(FILE);
     for n in 1..=100 {
         let name = if n == 1 {
             format!("{FILE}.bad")
@@ -372,17 +402,31 @@ fn set_aside(dir: &Path) -> Result<String, String> {
         };
         let to = dir.join(&name);
         // A hard link fails if the destination already exists, including dangling symlinks.
-        match fs::hard_link(dir.join(FILE), &to) {
+        match fs::hard_link(&source, &to) {
             Ok(()) => {
-                return fs::remove_file(dir.join(FILE))
+                return fs::remove_file(&source)
                     .map(|()| name)
                     .map_err(|e| e.to_string());
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.to_string()),
+            Err(_) => match move_into_backup_dir(&source, &to) {
+                Ok(()) => return Ok(format!("{name}/{FILE}")),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            },
         }
     }
     Err(String::from("too many earlier copies"))
+}
+
+// Filesystems without hard links can still rename into an exclusively created directory.
+fn move_into_backup_dir(source: &Path, backup: &Path) -> io::Result<()> {
+    fs::create_dir(backup)?;
+    if let Err(why) = fs::rename(source, backup.join(FILE)) {
+        let _ = fs::remove_dir(backup);
+        return Err(why);
+    }
+    Ok(())
 }
 
 /// A UID no other calendar has: 128 random bits.
@@ -399,36 +443,4 @@ pub(super) fn new_uid() -> String {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    #[test]
-    fn recovery_and_a_concurrent_save_share_the_same_lock() {
-        let scratch = tempfile::tempdir().unwrap();
-        let dir = scratch.path();
-        let mut writer = Store::open(Some(dir.to_owned()));
-        fs::write(dir.join(FILE), b"corrupt").unwrap();
-        let recovery = lock_calendar(dir).unwrap();
-        let (started_tx, started) = mpsc::channel();
-        let (done_tx, done) = mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                started_tx.send(()).unwrap();
-                done_tx
-                    .send(writer.set_settings(Settings::default()))
-                    .unwrap();
-            });
-            started.recv().unwrap();
-            let while_locked = done.recv_timeout(Duration::from_millis(50));
-            let backup = set_aside(dir);
-            drop(recovery);
-            assert!(matches!(while_locked, Err(mpsc::RecvTimeoutError::Timeout)));
-            let kept = backup.unwrap();
-            done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-            assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
-            assert!(matches!(read_calendar(dir), Ok(CalendarLoad::File(_))));
-        });
-    }
-}
+mod tests;

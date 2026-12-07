@@ -1,0 +1,82 @@
+use super::*;
+
+#[test]
+fn a_held_recovery_lock_refuses_saves_but_allows_reading_the_calendar() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let mut writer = Store::open(Some(dir.to_owned()));
+    writer.set_settings(Settings::default()).unwrap();
+    let recovery = lock_calendar(dir).unwrap();
+
+    let mut reader = Store::open(Some(dir.to_owned()));
+    assert!(reader.problem.is_none());
+    let settings = Settings {
+        twelve_hour: true,
+        ..Settings::default()
+    };
+    let error = reader.set_settings(settings.clone()).unwrap_err();
+    assert!(error.contains("Another Veil instance"), "{error}");
+    assert!(!reader.settings.twelve_hour);
+
+    fs::write(dir.join(FILE), b"corrupt").unwrap();
+    let blocked = Store::open(Some(dir.to_owned()));
+    assert!(
+        blocked
+            .problem
+            .unwrap()
+            .contains("recovery could not acquire the lock")
+    );
+    assert_eq!(fs::read(dir.join(FILE)).unwrap(), b"corrupt");
+    assert!(!dir.join(format!("{FILE}.bad")).exists());
+    let kept = set_aside(dir).unwrap();
+    drop(recovery);
+
+    reader.set_settings(settings).unwrap();
+    assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
+    assert!(Store::open(Some(dir.to_owned())).settings.twelve_hour);
+}
+
+#[test]
+fn an_unwritable_lock_does_not_hide_saved_meetings() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let mut store = Store::open(Some(dir.to_owned()));
+    let id = store
+        .put(
+            None,
+            &super::super::tests::draft("Review", super::super::tests::at(2026, 12, 7, 9, 0)),
+            "Max",
+        )
+        .unwrap();
+    let lock_path = dir.join("calendar.lock");
+    fs::remove_file(&lock_path).unwrap();
+    fs::create_dir(&lock_path).unwrap();
+
+    let mut store = Store::open(Some(dir.to_owned()));
+    assert_eq!(store.get(id).unwrap().title, "Review");
+    assert!(
+        store
+            .set_settings(Settings::default())
+            .unwrap_err()
+            .contains("could not be locked")
+    );
+}
+
+#[test]
+fn the_rename_fallback_never_replaces_an_earlier_backup() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let source = dir.join(FILE);
+    let occupied = dir.join(format!("{FILE}.bad"));
+    fs::write(&source, b"original").unwrap();
+    fs::write(&occupied, b"prior backup").unwrap();
+    assert_eq!(
+        move_into_backup_dir(&source, &occupied).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    let backup = dir.join(format!("{FILE}.bad-2"));
+    move_into_backup_dir(&source, &backup).unwrap();
+    assert!(!source.exists());
+    assert_eq!(fs::read(occupied).unwrap(), b"prior backup");
+    assert_eq!(fs::read(backup.join(FILE)).unwrap(), b"original");
+}

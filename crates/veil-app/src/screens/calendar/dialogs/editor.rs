@@ -45,7 +45,11 @@ pub(in crate::screens::calendar) fn open_editor(app: &mut VeilApp, start: DateTi
 }
 
 pub(super) fn edit(app: &mut VeilApp, id: Id) {
-    let Some(event) = app.calendar.get(id) else {
+    let Some(event) = app
+        .calendar
+        .get(id)
+        .filter(|event| calendar::hosting(event))
+    else {
         return;
     };
     let editor = Editor {

@@ -1,10 +1,13 @@
 use super::{
-    blocks::{next_start, pack_columns},
+    blocks::{all_day_band, band_rows, next_start, pack_columns, span_on, when},
     files::file_name,
     grid::clickable_span,
     header::{next_half_hour, range_title},
+    side::week_number,
     *,
 };
+use crate::calendar::Shown;
+use mailcraft_model::{Event, Occurrence};
 use mailcraft_time::{DateTime, Weekday};
 
 fn d(y: i32, m: u8, day: u8) -> Date {
@@ -171,4 +174,112 @@ fn a_new_meeting_starts_at_the_next_half_hour() {
     assert_eq!(next_half_hour(at(9, 10)), at(9, 30));
     assert_eq!(next_half_hour(at(9, 30)), at(10, 0));
     assert_eq!(next_half_hour(at(23, 45)).date, d(2026, 12, 8));
+}
+
+fn at(day: u8, h: u8, m: u8) -> DateTime {
+    DateTime::new(d(2026, 12, day), h, m, 0).unwrap()
+}
+
+fn event(all_day: bool) -> Event {
+    Event {
+        all_day,
+        ..Event::default()
+    }
+}
+
+fn shown(event: &Event, start: DateTime, end: DateTime) -> Shown<'_> {
+    Shown {
+        event,
+        at: Occurrence {
+            event: event.id,
+            start,
+            end,
+            day: start.date,
+        },
+    }
+}
+
+#[test]
+fn a_meeting_is_clipped_to_each_day_it_touches() {
+    let timed = event(false);
+    let today = d(2026, 12, 7);
+    let span = |start, end| span_on(&shown(&timed, start, end), today);
+    assert_eq!(
+        span(at(6, 22, 0), at(7, 2, 0)),
+        Some((0, 120)),
+        "from yesterday"
+    );
+    assert_eq!(
+        span(at(7, 23, 0), at(8, 1, 0)),
+        Some((1380, DAY_MINUTES)),
+        "into tomorrow"
+    );
+    assert_eq!(
+        span(at(6, 9, 0), at(9, 9, 0)),
+        Some((0, DAY_MINUTES)),
+        "the middle day"
+    );
+    assert_eq!(span(at(7, 9, 0), at(7, 9, 30)), Some((540, 570)));
+    assert_eq!(span(at(6, 22, 0), at(7, 0, 0)), None, "ends at midnight");
+    assert_eq!(
+        span(at(6, 23, 59), at(6, 23, 59)),
+        None,
+        "empty, the day before"
+    );
+    assert_eq!(
+        span(at(7, 0, 0), at(7, 0, 0)),
+        Some((0, 0)),
+        "empty, at midnight"
+    );
+    assert_eq!(span(at(8, 0, 0), at(8, 1, 0)), None, "tomorrow");
+}
+
+#[test]
+fn all_day_and_day_long_meetings_go_in_the_band() {
+    let timed = event(false);
+    let all_day = event(true);
+    assert!(all_day_band(&shown(&all_day, at(7, 0, 0), at(8, 0, 0))));
+    assert!(all_day_band(&shown(&timed, at(7, 9, 0), at(8, 9, 0))));
+    assert!(!all_day_band(&shown(&timed, at(7, 9, 0), at(8, 8, 59))));
+    assert!(!all_day_band(&shown(&timed, at(7, 23, 0), at(8, 1, 0))));
+}
+
+#[test]
+fn band_rows_keep_meetings_on_the_same_days_apart() {
+    // A week-long meeting, then shorter ones fitted around each other below it.
+    assert_eq!(
+        band_rows(&[(0, 6), (0, 0), (1, 2), (2, 4), (5, 5)]),
+        [0, 1, 1, 2, 1]
+    );
+    assert_eq!(band_rows(&[]), Vec::<usize>::new());
+}
+
+#[test]
+fn a_meetings_times_name_the_end_day_when_it_is_another() {
+    assert_eq!(
+        when(at(7, 9, 0), at(7, 10, 0), false, false),
+        "Monday, December 7, 2026, 09:00 – 10:00"
+    );
+    assert_eq!(
+        when(at(7, 23, 30), at(8, 2, 30), false, true),
+        "Monday, December 7, 2026, 11:30 PM – Tuesday, December 8, 2026, 2:30 AM"
+    );
+    assert_eq!(
+        when(at(7, 0, 0), at(8, 0, 0), true, false),
+        "Monday, December 7, 2026, all day"
+    );
+    assert_eq!(
+        when(at(7, 0, 0), at(9, 0, 0), true, false),
+        "December 7 – 8, 2026, all day"
+    );
+}
+
+#[test]
+fn week_numbers_match_the_iso_week_whatever_the_first_day() {
+    // ISO week 49 of 2026 runs Monday, November 30 to Sunday, December 6.
+    assert_eq!(week_number(d(2026, 11, 30)), 49, "Monday start");
+    assert_eq!(week_number(d(2026, 11, 29)), 49, "Sunday start");
+    assert_eq!(week_number(d(2026, 11, 28)), 49, "Saturday start");
+    assert_eq!(week_number(d(2026, 12, 28)), 53, "2026 has 53 weeks");
+    assert_eq!(week_number(d(2027, 1, 3)), 1, "Sunday start, the new year");
 }

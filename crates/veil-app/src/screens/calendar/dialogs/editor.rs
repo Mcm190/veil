@@ -8,7 +8,7 @@ use super::{field_label, reminder_combo};
 use crate::app::VeilApp;
 use crate::calendar::{self, Draft};
 use crate::screens::{
-    calendar::{go_to, open_details},
+    calendar::{blocks, go_to, open_details},
     dialog,
 };
 use crate::theme::{self, MUTED};
@@ -126,14 +126,9 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             let end = start.add_minutes(editor.minutes);
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "{}, {} – {}",
-                        start.date.long(),
-                        start.time_short(twelve),
-                        end.time_short(twelve)
-                    ))
-                    .small()
-                    .color(MUTED),
+                    RichText::new(blocks::when(start, end, false, twelve))
+                        .small()
+                        .color(MUTED),
                 );
             });
         }
@@ -232,4 +227,45 @@ fn parse_start(date: &str, time: &str) -> Option<DateTime> {
     let date = Date::parse_iso(date.trim())?;
     let (hour, minute, _) = mailcraft_time::parse_time(time.trim())?;
     DateTime::new(date, hour, minute, 0)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_is_read_from_the_date_and_time_fields() {
+        let date = Date::new(2026, 12, 7).unwrap();
+        assert_eq!(
+            parse_start("2026-12-07", "09:30"),
+            DateTime::new(date, 9, 30, 0)
+        );
+        assert_eq!(
+            parse_start(" 2026-12-07 ", " 9:30 pm "),
+            DateTime::new(date, 21, 30, 0),
+            "space around a field and a 12-hour time are accepted"
+        );
+        assert_eq!(
+            parse_start("2026-12-07", "09:30:45"),
+            DateTime::new(date, 9, 30, 0),
+            "a meeting starts on the minute"
+        );
+    }
+
+    #[test]
+    fn a_malformed_date_or_time_is_refused() {
+        for (date, time) in [
+            ("2026-13-07", "09:30"),
+            ("2026-02-30", "09:30"),
+            ("", "09:30"),
+            ("2026-12-07", "25:00"),
+            ("2026-12-07", "24:00"),
+            ("2026-12-07", "09:60"),
+            ("2026-12-07", ""),
+            ("2026-12-07", "09:30x"),
+        ] {
+            assert_eq!(parse_start(date, time), None, "{date:?} {time:?}");
+        }
+    }
 }

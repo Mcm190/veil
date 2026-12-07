@@ -3,7 +3,7 @@
 use super::{
     CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE, MAX_IMPORTED_MINUTES,
     MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, REMINDERS, Settings, Shown, Store,
-    clean_line, clean_notes, hosting, sharing::occurrence_instants, zone,
+    clean_line, clean_notes, hosting, last_day, sharing::occurrence_instants, zone,
 };
 use crate::json_file::LoadError;
 use mailcraft_model::{Address, Attendee, Event, Id, zoned};
@@ -231,10 +231,19 @@ impl Store {
         shown
     }
 
+    /// The days from `from` to `to` with any part of a meeting: one over several days marks
+    /// each of them, as the grid draws it on each.
     pub fn days_with_meetings(&self, from: Date, to: Date) -> HashSet<Date> {
-        self.occurrences(from, to, zone())
-            .map(|s| s.at.start.date)
-            .collect()
+        let mut days = HashSet::new();
+        for shown in self.occurrences(from, to, zone()) {
+            let last = last_day(shown.at.start, shown.at.end).min(to);
+            let mut day = shown.at.start.date.max(from);
+            while day <= last {
+                days.insert(day);
+                day = day.add_days(1);
+            }
+        }
+        days
     }
 
     pub fn remaining_today(
@@ -282,8 +291,11 @@ impl Store {
     }
 }
 
+/// Whether an update moves when a meeting's reminder is due, so an earlier dismissal no
+/// longer applies: its start, repetition or reminder lead time changed.
 pub(super) fn schedule_changed(previous: &Event, current: &Event) -> bool {
     previous.start != current.start
+        || previous.reminder_minutes != current.reminder_minutes
         || previous.start_zone != current.start_zone
         || previous.start_repeated != current.start_repeated
         || previous.all_day != current.all_day

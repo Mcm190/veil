@@ -6,7 +6,7 @@ use super::{editor::edit, field_label, reminder_label};
 use crate::app::VeilApp;
 use crate::calendar;
 use crate::icons::Icon;
-use crate::screens::calendar::{begin, files::save_ics};
+use crate::screens::calendar::{begin, blocks, files::save_ics};
 use crate::screens::{dialog, home};
 use crate::theme::{self, MUTED};
 use crate::widgets::{Tone, pill};
@@ -37,13 +37,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     let name = &mut app.name;
     let open = dialog::show(ctx, "calendar-details", &event.title, width, |ui| {
         ui.label(
-            RichText::new(format!(
-                "{}, {} – {}",
-                start.date.long(),
-                start.time_short(twelve),
-                end.time_short(twelve)
-            ))
-            .font(theme::bold(14.0)),
+            RichText::new(blocks::when(start, end, event.all_day, twelve)).font(theme::bold(14.0)),
         );
         let host = event
             .organizer

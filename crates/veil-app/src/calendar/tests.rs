@@ -415,3 +415,94 @@ fn the_invitation_uses_the_occurrence_on_a_clock_time_repeated_in_autumn() {
         .unwrap();
     assert!(after_change.contains("Europe/London, UTC+00:00"));
 }
+
+#[test]
+fn a_changed_reminder_lead_time_brings_a_dismissed_reminder_back() {
+    let mut store = Store::open(None);
+    let start = at(2026, 12, 7, 10, 0);
+    let meeting = draft("Review", start);
+    let id = store.put(None, &meeting, "Max").unwrap();
+    store.dismiss(id, start.date);
+    let earlier = zone().instant(at(2026, 12, 7, 9, 35));
+    assert!(store.due(earlier).is_empty());
+
+    let same_lead = Draft {
+        title: "Review notes".into(),
+        ..meeting.clone()
+    };
+    store.put(Some(id), &same_lead, "Max").unwrap();
+    assert!(
+        store.due(zone().instant(at(2026, 12, 7, 9, 50))).is_empty(),
+        "a title change keeps the dismissal"
+    );
+
+    let longer_lead = Draft {
+        reminder: Some(30),
+        ..same_lead
+    };
+    store.put(Some(id), &longer_lead, "Max").unwrap();
+    assert_eq!(store.due(earlier).len(), 1);
+}
+
+#[test]
+fn every_day_a_meeting_covers_has_a_meeting() {
+    let mut store = Store::open(None);
+    let late = Draft {
+        minutes: 180,
+        ..draft("Late", at(2026, 12, 7, 23, 0))
+    };
+    store.put(None, &late, "Max").unwrap();
+    let to_midnight = Draft {
+        minutes: 120,
+        ..draft("Evening", at(2026, 12, 10, 22, 0))
+    };
+    store.put(None, &to_midnight, "Max").unwrap();
+    let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:holiday\r\nDTSTART;VALUE=DATE:20261230\r\nDTEND;VALUE=DATE:20270102\r\nSUMMARY:Away\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import(ics.as_bytes()).unwrap();
+
+    let day = |y, m, d| Date::new(y, m, d).unwrap();
+    let mut busy: Vec<_> = store
+        .days_with_meetings(day(2026, 12, 1), day(2026, 12, 31))
+        .into_iter()
+        .collect();
+    busy.sort();
+    assert_eq!(
+        busy,
+        [
+            day(2026, 12, 7),
+            day(2026, 12, 8),
+            day(2026, 12, 10),
+            day(2026, 12, 30),
+            day(2026, 12, 31)
+        ],
+        "past midnight marks the next day, to midnight does not, and the range clips"
+    );
+    assert!(
+        store
+            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31))
+            .contains(&day(2027, 1, 1))
+    );
+    assert!(
+        !store
+            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31))
+            .contains(&day(2027, 1, 2)),
+        "an all-day meeting ends at the start of the day after its last"
+    );
+}
+
+#[test]
+fn the_last_day_of_a_meeting_ending_at_midnight_is_the_day_before() {
+    assert_eq!(
+        last_day(at(2026, 12, 7, 0, 0), at(2026, 12, 9, 0, 0)),
+        Date::new(2026, 12, 8).unwrap()
+    );
+    assert_eq!(
+        last_day(at(2026, 12, 7, 23, 0), at(2026, 12, 8, 2, 0)),
+        Date::new(2026, 12, 8).unwrap()
+    );
+    assert_eq!(
+        last_day(at(2026, 12, 7, 0, 0), at(2026, 12, 7, 0, 0)),
+        Date::new(2026, 12, 7).unwrap(),
+        "an empty meeting at midnight is on its own day"
+    );
+}

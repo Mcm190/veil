@@ -1,7 +1,7 @@
 //! The calendar sidebar, with the month navigator and upcoming meetings.
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use mailcraft_time::{DateTime, Weekday};
+use mailcraft_time::{Date, DateTime, Weekday};
 
 use super::{
     T, blocks::colour_of, calendar_button, chevron, clipped, days_in_view, go_to, mix,
@@ -59,6 +59,13 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
                 upcoming(app, ui, calendar::zone().wall(now), due.as_ref());
             });
         });
+}
+
+/// The ISO week number for a row of seven days starting on `row_start`. The row's middle day
+/// is in the ISO week holding most of the row, whichever day the week starts on; the first
+/// day is not when the week starts on a Saturday or Sunday.
+pub(super) fn week_number(row_start: Date) -> u8 {
+    row_start.add_days(3).iso_week()
 }
 
 /// MailCraft's date navigator: a month of days, today in the accent, the days in view on a
@@ -142,7 +149,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
             painter.text(
                 pos2(x0 - 5.0, top + MINI_ROW_H / 2.0),
                 Align2::RIGHT_CENTER,
-                day_of(0).iso_week().to_string(),
+                week_number(day_of(0)).to_string(),
                 regular(9.5),
                 T.dim,
             );

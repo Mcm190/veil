@@ -308,6 +308,16 @@ pub fn people(event: &Event) -> Vec<String> {
         .collect()
 }
 
+/// The last day a meeting from `start` to `end` covers: one that ends at midnight, as an
+/// all-day meeting does, does not reach the day it ends on.
+pub fn last_day(start: DateTime, end: DateTime) -> Date {
+    if end > start && end == DateTime::at_midnight(end.date) {
+        end.date.add_days(-1)
+    } else {
+        end.date.max(start.date)
+    }
+}
+
 /// A meeting made on this device, which you host; one brought in from a file is someone
 /// else's.
 pub fn hosting(event: &Event) -> bool {

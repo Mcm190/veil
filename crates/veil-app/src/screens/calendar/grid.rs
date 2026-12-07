@@ -20,8 +20,11 @@ pub(super) fn clickable_span((start, end): (i64, i64), hour_h: f32) -> (i64, i64
     let min_minutes = ((MIN_CLICKABLE_H + 2.0) * 60.0 / hour_h).ceil() as i64;
     (start, end.max(start + min_minutes).min(DAY_MINUTES))
 }
-/// Most blocks laid out in one day column.
+/// Most blocks laid out in one day column, or in the all-day band.
 const MAX_BLOCKS: usize = 200;
+const BAND_ROW_H: f32 = 22.0;
+/// All-day rows shown before the band scrolls.
+const BAND_MAX_ROWS: f32 = 3.0;
 
 pub(super) enum Selection {
     Meeting(Id, Date),
@@ -37,7 +40,11 @@ pub(super) fn show(
 ) -> Option<Selection> {
     let columns = Columns::new(ui.max_rect(), days.len());
     day_headers(ui, &columns, days);
-    hour_grid(view, settings, ui, &columns, days, shown)
+    let (band, timed): (Vec<&Shown<'_>>, Vec<&Shown<'_>>) =
+        shown.iter().partition(|s| blocks::all_day_band(s));
+    let picked = all_day_band(settings, ui, &columns, days, &band);
+    let in_hours = hour_grid(view, settings, ui, &columns, days, &timed);
+    picked.or(in_hours)
 }
 
 /// Where each day's column is: the time bar on the left, then the days in equal widths.
@@ -143,13 +150,99 @@ fn paint_hour(painter: &Painter, at: egui::Pos2, hour: u8, twelve: bool) {
     );
 }
 
+/// All-day meetings, and those that last a day or more, as bars across the days they cover,
+/// above the hours: in the hour columns they would cover the free time beside them, and take
+/// the clicks meant for it.
+fn all_day_band(
+    settings: &Settings,
+    ui: &mut Ui,
+    cols: &Columns,
+    days: &[Date],
+    band: &[&Shown<'_>],
+) -> Option<Selection> {
+    let mut items: Vec<(&Shown<'_>, (usize, usize))> = band
+        .iter()
+        .filter_map(|&s| {
+            let on = |day: &Date| blocks::span_on(s, *day).is_some();
+            Some((s, (days.iter().position(on)?, days.iter().rposition(on)?)))
+        })
+        .take(MAX_BLOCKS)
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    // The longest first among those starting together, so each keeps one row across its days.
+    items.sort_by_key(|(s, (first, last))| {
+        (*first, std::cmp::Reverse(*last), s.at.start, s.event.id)
+    });
+    let ranges: Vec<_> = items.iter().map(|(_, range)| *range).collect();
+    let rows = blocks::band_rows(&ranges);
+    let count = rows.iter().max().map_or(0, |row| row + 1);
+    let now = calendar::local_now();
+    let mut clicked = None;
+    let out = egui::ScrollArea::vertical()
+        .id_salt("calendar-all-day")
+        .max_height(BAND_ROW_H * BAND_MAX_ROWS + 4.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(
+                vec2(ui.available_width(), count as f32 * BAND_ROW_H + 4.0),
+                Sense::hover(),
+            );
+            let painter = ui.painter().clone();
+            painter.text(
+                pos2(cols.left - 8.0, rect.min.y + 2.0 + BAND_ROW_H / 2.0),
+                Align2::RIGHT_CENTER,
+                "All day",
+                regular(9.5),
+                T.dim,
+            );
+            for i in 0..=cols.n {
+                painter.vline(cols.x(i), rect.y_range(), Stroke::new(1.0, T.border));
+            }
+            for ((item, (first, last)), row) in items.iter().zip(&rows) {
+                let y = rect.min.y + 2.0 + *row as f32 * BAND_ROW_H;
+                let block = Rect::from_min_max(
+                    pos2(cols.x(*first) + 2.0, y),
+                    pos2(cols.x(*last + 1) - 3.0, y + BAND_ROW_H - 2.0),
+                );
+                let resp = calendar_button(
+                    ui,
+                    block,
+                    ui.scope_id()
+                        .with(("calendar-all-day", item.event.id, item.at.day)),
+                    &item.event.title,
+                );
+                blocks::paint_block(
+                    &painter,
+                    block,
+                    item,
+                    settings.twelve_hour,
+                    resp.hovered() || resp.has_focus(),
+                    item.at.end <= now,
+                );
+                let resp = resp.on_hover_ui(|ui| blocks::tooltip(ui, item, settings.twelve_hour));
+                if resp.clicked() {
+                    clicked = Some(Selection::Meeting(item.event.id, item.at.day));
+                }
+            }
+        });
+    let below = out.inner_rect;
+    ui.painter().hline(
+        below.x_range(),
+        below.max.y - 0.5,
+        Stroke::new(1.0, T.border),
+    );
+    clicked
+}
+
 fn hour_grid(
     view: &mut View,
     settings: &Settings,
     ui: &mut Ui,
     cols: &Columns,
     days: &[Date],
-    shown: &[Shown<'_>],
+    shown: &[&Shown<'_>],
 ) -> Option<Selection> {
     let scale = i64::from(settings.time_scale.max(1));
     let hour_h = ROW_H * 60.0 / scale as f32;
@@ -243,7 +336,7 @@ fn hour_grid(
         for (i, day) in days.iter().enumerate() {
             let mut blocks: Vec<(&Shown<'_>, (i64, i64))> = shown
                 .iter()
-                .filter_map(|s| {
+                .filter_map(|&s| {
                     blocks::span_on(s, *day).map(|span| (s, clickable_span(span, hour_h)))
                 })
                 .take(MAX_BLOCKS)

@@ -4,7 +4,7 @@ use eframe::egui::{Color32, CornerRadius, Painter, Rect, RichText, Ui, pos2};
 use mailcraft_model::Event;
 use mailcraft_time::{Date, DateTime};
 
-use super::{DAY_MINUTES, T, THEIRS, clipped, mix, regular};
+use super::{DAY_MINUTES, T, THEIRS, clipped, header, mix, regular};
 use crate::calendar::{self, Shown};
 use crate::theme::{self, MUTED};
 
@@ -49,6 +49,25 @@ pub(super) fn pack_columns(spans: &[(i64, i64)]) -> Vec<(usize, usize)> {
     out
 }
 
+/// The rows of the all-day band: `ranges` are the first and last day columns each meeting
+/// covers, in the order they are laid out. Each takes the first row free across all its days.
+pub(super) fn band_rows(ranges: &[(usize, usize)]) -> Vec<usize> {
+    let mut rows: Vec<Vec<(usize, usize)>> = Vec::new();
+    ranges
+        .iter()
+        .map(|&(first, last)| {
+            let free =
+                |taken: &Vec<(usize, usize)>| taken.iter().all(|&(a, b)| last < a || b < first);
+            let row = rows.iter().position(free).unwrap_or(rows.len());
+            if row == rows.len() {
+                rows.push(Vec::new());
+            }
+            rows[row].push((first, last));
+            row
+        })
+        .collect()
+}
+
 /// The minutes of `day` that an occurrence covers, clipped to the day.
 pub(super) fn span_on(shown: &Shown<'_>, day: Date) -> Option<(i64, i64)> {
     let midnight = DateTime::at_midnight(day);
@@ -60,6 +79,32 @@ pub(super) fn span_on(shown: &Shown<'_>, day: Date) -> Option<(i64, i64)> {
     let touches =
         shown.at.start.date <= day && (shown.at.end > midnight || shown.at.start == midnight);
     (touches && start < DAY_MINUTES).then_some((start, end))
+}
+
+/// Whether an occurrence goes in the band of all-day meetings above the hours rather than in
+/// the hour columns: an all-day meeting, or one that lasts a day or more, would otherwise fill
+/// every column it touches and cover the free time beside it.
+pub(super) fn all_day_band(shown: &Shown<'_>) -> bool {
+    shown.event.all_day || shown.at.start.minutes_until(shown.at.end) >= DAY_MINUTES
+}
+
+/// When an occurrence runs, for a label. The end's date is given when it is another day, and
+/// an all-day meeting gives its days, not midnight to midnight.
+pub(super) fn when(start: DateTime, end: DateTime, all_day: bool, twelve: bool) -> String {
+    if all_day {
+        let last = calendar::last_day(start, end);
+        return format!("{}, all day", header::range_title(start.date, last));
+    }
+    let end_label = if end.date == start.date {
+        end.time_short(twelve)
+    } else {
+        format!("{}, {}", end.date.long(), end.time_short(twelve))
+    };
+    format!(
+        "{}, {} – {end_label}",
+        start.date.long(),
+        start.time_short(twelve)
+    )
 }
 
 pub(super) fn colour_of(event: &Event) -> Color32 {
@@ -177,12 +222,7 @@ pub(super) fn paint_block(
 
 pub(super) fn tooltip(ui: &mut Ui, item: &Shown<'_>, twelve: bool) {
     ui.label(RichText::new(&item.event.title).font(theme::bold(13.0)));
-    ui.label(format!(
-        "{}, {} – {}",
-        item.at.start.date.long(),
-        item.at.start.time_short(twelve),
-        item.at.end.time_short(twelve)
-    ));
+    ui.label(when(item.at.start, item.at.end, item.event.all_day, twelve));
     if let Some(host) = &item.event.organizer
         && !host.name.is_empty()
     {

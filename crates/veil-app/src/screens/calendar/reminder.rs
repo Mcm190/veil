@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
 use mailcraft_model::Id;
-use mailcraft_time::{Date, DateTime};
+use mailcraft_time::{Date, Timestamp};
 
 use super::{T, begin, go_to, mix, open_details};
 use crate::app::{Screen, VeilApp};
@@ -18,7 +18,7 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
         return;
     }
     ui.ctx().request_repaint_after(Duration::from_secs(15));
-    let now = calendar::local_now();
+    let now = mailcraft_time::now();
     let due = app.calendar.due(now).into_iter().next();
     let mut selected = None;
     ui.add_space(8.0);
@@ -30,10 +30,13 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
                 return;
             }
         }
-        let meetings = app.calendar.upcoming_today(now).filter(|meeting| {
-            due.as_ref()
-                .is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
-        });
+        let meetings = app
+            .calendar
+            .upcoming_today(calendar::zone().wall(now))
+            .filter(|meeting| {
+                due.as_ref()
+                    .is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
+            });
         let meetings: Vec<_> = meetings.take(3 - usize::from(due.is_some())).collect();
         ui.horizontal(|ui| {
             if !meetings.is_empty() {
@@ -76,14 +79,14 @@ fn open_meeting(app: &mut VeilApp, id: Id, day: Date, date: Date) {
     app.screen = Screen::Calendar;
 }
 
-pub(super) fn calendar_capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime) -> Option<Due> {
+pub(super) fn calendar_capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp) -> Option<Due> {
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let due = app.calendar.due(now).into_iter().next()?;
     capsule(app, ui, now, &due);
     Some(due)
 }
 
-fn capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime, due: &Due) {
+fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) {
     egui::Frame::new()
         .fill(mix(T.surface, T.accent, 0.20))
         .corner_radius(18)
@@ -118,7 +121,7 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
     if ui.available_width() < 105.0 {
         return;
     }
-    let now = calendar::local_now();
+    let now = mailcraft_time::now();
     // Starting a scheduled call dismisses its own reminder in `begin`.
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let Some(due) = app.calendar.due(now).into_iter().next() else {
@@ -142,8 +145,8 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
         });
 }
 
-fn countdown(due: &Due, now: DateTime) -> String {
-    let seconds = due.start.civil_seconds() - now.civil_seconds();
+fn countdown(due: &Due, now: Timestamp) -> String {
+    let seconds = due.starts_at - now;
     if seconds > 24 * 60 * 60 {
         format!("in {} days", (seconds + 86_399) / 86_400)
     } else if seconds <= 0 {

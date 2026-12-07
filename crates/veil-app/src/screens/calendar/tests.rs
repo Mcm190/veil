@@ -110,6 +110,26 @@ fn choosing_a_day_the_view_leaves_out_shows_that_day() {
 }
 
 #[test]
+fn a_work_week_preference_keeps_the_current_week() {
+    let settings = Settings {
+        week_start: Weekday::Sun,
+        work_week_only: true,
+        ..Settings::default()
+    };
+    let sunday = d(2026, 12, 6);
+    let mut view = View {
+        date: sunday,
+        days: Days::Week,
+        ..View::default()
+    };
+    view.apply_week_preference(&settings);
+    assert_eq!(view.days, Days::WorkWeek);
+    assert_eq!(view.date, sunday.add_days(1));
+    go_to(&mut view, sunday, &settings);
+    assert_eq!(view.days, Days::Day);
+}
+
+#[test]
 fn a_file_name_keeps_only_safe_characters() {
     assert_eq!(
         file_name("Q4 review: plan/../x"),

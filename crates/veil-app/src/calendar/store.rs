@@ -9,7 +9,9 @@ use crate::json_file::LoadError;
 use mailcraft_model::{Address, Attendee, Event, Id, zoned};
 use mailcraft_time::{Date, DateTime, Zone};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 impl Store {
     /// Loads `calendar.json` from `dir`; `None` keeps everything in memory (tests, no folder).
@@ -26,20 +28,29 @@ impl Store {
         let Some(dir) = store.dir.clone() else {
             return store;
         };
-        match crate::json_file::load_checked::<CalendarFile>(&dir, FILE, MAX_FILE) {
-            Ok(Some(file)) if file.format_version != FILE_FORMAT_VERSION => store.block(format!(
-                "This version of Veil cannot open calendar format {}. {FILE} was left in place.",
-                file.format_version
+        let _lock = match lock_calendar(&dir) {
+            Ok(lock) => lock,
+            Err(why) if why.kind() == ErrorKind::NotFound => return store,
+            Err(why) => {
+                store.block(format!(
+                    "Your calendar could not be locked ({why}). Restart Veil to try again."
+                ));
+                return store;
+            }
+        };
+        match read_calendar(&dir) {
+            Ok(CalendarLoad::UnsupportedVersion(version)) => store.block(format!(
+                "This version of Veil cannot open calendar format {version}. {FILE} was left in place."
             )),
-            Ok(Some(file)) if file.events.len() > MAX_EVENTS => store.block(format!(
+            Ok(CalendarLoad::File(file)) if file.events.len() > MAX_EVENTS => store.block(format!(
                 "Your saved calendar holds more than {MAX_EVENTS} meetings. Reduce the count in {FILE} or move the file before restarting Veil."
             )),
-            Ok(Some(file)) => {
+            Ok(CalendarLoad::File(file)) => {
                 store.settings = file.settings.cleaned();
                 let here = zone();
                 store.events = file.events.into_iter().map(|e| clean_event(e, here)).collect();
             }
-            Ok(None) => {}
+            Ok(CalendarLoad::Missing) => {}
             Err(LoadError::Io(why)) => store.block(format!(
                 "Your saved calendar could not be read ({why}). {FILE} was left in place. Restart Veil to try again."
             )),
@@ -86,6 +97,10 @@ impl Store {
                 "Your calendar is full. Delete old meetings or shorten long notes, then try again.",
             ));
         }
+        fs::create_dir_all(dir)
+            .map_err(|why| format!("Your calendar could not be saved: {why}"))?;
+        let _lock = lock_calendar(dir)
+            .map_err(|why| format!("Your calendar could not be locked: {why}"))?;
         match crate::json_file::write_bytes(dir, FILE, text.as_bytes()) {
             Ok(()) => {
                 self.problem = None;
@@ -168,7 +183,10 @@ impl Store {
                     ..Attendee::default()
                 })
                 .collect();
-            event.organizer = (!host.is_empty()).then(|| Address::new(host, ""));
+            // Name-only organizers are matched on import, so keep the name from the first save.
+            if existing.is_none() {
+                event.organizer = (!host.is_empty()).then(|| Address::new(host, ""));
+            }
         }
         let event = clean_event(event, zone());
         let id = event.id;
@@ -258,6 +276,12 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
     event.description = clean_notes(&event.description);
     event.location = clean_line(&event.location, MAX_TITLE);
     event.online = None;
+    const MAX_CATEGORIES: usize = 500; // The pinned iCalendar parser uses the same cap.
+    event.categories.truncate(MAX_CATEGORIES);
+    for category in &mut event.categories {
+        *category = clean_line(category, MAX_TITLE);
+    }
+    event.categories.retain(|category| !category.is_empty());
     event.attendees.truncate(MAX_PEOPLE);
     for address in event
         .attendees
@@ -299,9 +323,47 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
     event
 }
 
+enum CalendarLoad {
+    Missing,
+    UnsupportedVersion(u64),
+    File(CalendarFile),
+}
+
+/// Inspect the version before deserializing data that can change between formats.
+fn read_calendar(dir: &Path) -> Result<CalendarLoad, LoadError> {
+    let Some(envelope) = crate::json_file::load_checked::<serde_json::Value>(dir, FILE, MAX_FILE)?
+    else {
+        return Ok(CalendarLoad::Missing);
+    };
+    if let Some(version) = envelope.get("formatVersion") {
+        let version = version
+            .as_u64()
+            .ok_or_else(|| LoadError::Invalid(String::from("invalid calendar format version")))?;
+        if version != u64::from(FILE_FORMAT_VERSION) {
+            return Ok(CalendarLoad::UnsupportedVersion(version));
+        }
+    }
+    serde_json::from_value(envelope)
+        .map(CalendarLoad::File)
+        .map_err(|why| LoadError::Invalid(why.to_string()))
+}
+
+/// The lock file is separate from the live file, whose inode changes on every save.
+/// Its existence does not imply a lock: the OS releases the lock when the handle closes.
+fn lock_calendar(dir: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("calendar.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Moves the unreadable `calendar.json` to the first free `calendar.json.bad`,
 /// `calendar.json.bad-2`, ... name, never over an earlier copy. Returns the name it got.
-fn set_aside(dir: &std::path::Path) -> Result<String, String> {
+fn set_aside(dir: &Path) -> Result<String, String> {
     for n in 1..=100 {
         let name = if n == 1 {
             format!("{FILE}.bad")
@@ -310,13 +372,13 @@ fn set_aside(dir: &std::path::Path) -> Result<String, String> {
         };
         let to = dir.join(&name);
         // A hard link fails if the destination already exists, including dangling symlinks.
-        match std::fs::hard_link(dir.join(FILE), &to) {
+        match fs::hard_link(dir.join(FILE), &to) {
             Ok(()) => {
-                return std::fs::remove_file(dir.join(FILE))
+                return fs::remove_file(dir.join(FILE))
                     .map(|()| name)
                     .map_err(|e| e.to_string());
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -333,4 +395,40 @@ pub(super) fn new_uid() -> String {
     }
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     format!("{hex}@veil")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn recovery_and_a_concurrent_save_share_the_same_lock() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let mut writer = Store::open(Some(dir.to_owned()));
+        fs::write(dir.join(FILE), b"corrupt").unwrap();
+        let recovery = lock_calendar(dir).unwrap();
+        let (started_tx, started) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                started_tx.send(()).unwrap();
+                done_tx
+                    .send(writer.set_settings(Settings::default()))
+                    .unwrap();
+            });
+            started.recv().unwrap();
+            let while_locked = done.recv_timeout(Duration::from_millis(50));
+            let backup = set_aside(dir);
+            drop(recovery);
+            assert!(matches!(while_locked, Err(mpsc::RecvTimeoutError::Timeout)));
+            let kept = backup.unwrap();
+            done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
+            assert!(matches!(read_calendar(dir), Ok(CalendarLoad::File(_))));
+        });
+    }
 }

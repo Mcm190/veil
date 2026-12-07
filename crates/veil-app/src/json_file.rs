@@ -70,7 +70,10 @@ pub fn write<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<(), Stri
 /// imported LUTs (`luts.rs`).
 pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    write_path(&dir.join(name), bytes)
+    let path = dir.join(name);
+    let prefix = stage_prefix(name.as_ref());
+    clean_stale_stages(dir, name, &prefix);
+    publish(&path, bytes, &prefix)
 }
 
 /// Writes to an explicit path whose parent already exists, such as a chosen export path.
@@ -78,9 +81,10 @@ pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path
         .file_name()
         .ok_or_else(|| String::from("No file name was selected."))?;
-    let prefix = stage_prefix(name);
-    clean_stale_stages(path, &prefix);
+    publish(path, bytes, &stage_prefix(name))
+}
 
+fn publish(path: &Path, bytes: &[u8], prefix: &str) -> Result<(), String> {
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
     let staging_name = format!("{prefix}{:032x}.new", u128::from_ne_bytes(nonce));
@@ -113,13 +117,8 @@ fn stage_prefix(name: &std::ffi::OsStr) -> String {
     format!(".veil-stage-{:032x}-", u128::from_be_bytes(key))
 }
 
-fn clean_stale_stages(path: &Path, prefix: &str) {
-    let name = path.file_name().and_then(std::ffi::OsStr::to_str);
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    if let Ok(entries) = fs::read_dir(parent) {
+fn clean_stale_stages(dir: &Path, name: &str, prefix: &str) {
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             if entry
                 .file_name()
@@ -139,10 +138,10 @@ fn clean_stale_stages(path: &Path, prefix: &str) {
 
 #[cfg(test)]
 pub(crate) fn is_stage_name(destination: &str, name: &str) -> bool {
-    matches_stage_name(Some(destination), &stage_prefix(destination.as_ref()), name)
+    matches_stage_name(destination, &stage_prefix(destination.as_ref()), name)
 }
 
-fn matches_stage_name(destination: Option<&str>, prefix: &str, name: &str) -> bool {
+fn matches_stage_name(destination: &str, prefix: &str, name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".new") else {
         return false;
     };
@@ -150,8 +149,8 @@ fn matches_stage_name(destination: Option<&str>, prefix: &str, name: &str) -> bo
         return nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit());
     }
     // Older builds used a PID, optionally followed by a numbered attempt.
-    let Some(suffix) = destination
-        .and_then(|name| stem.strip_prefix(name))
+    let Some(suffix) = stem
+        .strip_prefix(destination)
         .and_then(|suffix| suffix.strip_prefix('.'))
     else {
         return false;
@@ -167,6 +166,16 @@ fn matches_stage_name(destination: Option<&str>, prefix: &str, name: &str) -> bo
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn age_stage(path: &Path) {
+        let modified = std::time::SystemTime::now() - STAGE_GRACE - Duration::from_secs(60);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+    }
 
     #[test]
     fn writers_at_once_never_publish_a_partial_file() {
@@ -206,43 +215,37 @@ mod tests {
 
     #[test]
     fn a_write_reaps_only_old_stages_for_its_destination() {
-        use std::fs::FileTimes;
-        use std::time::SystemTime;
-
-        let dir = std::env::temp_dir().join(format!("veil-stale-stage-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let prefix = stage_prefix("x.json".as_ref());
         let old = dir.join(format!("{prefix}0123456789abcdef0123456789abcdef.new"));
         let other = dir.join("other.json.12.new");
         let recent = dir.join("x.json.42.new");
         for path in [&old, &other] {
-            let file = fs::File::create(path).unwrap();
-            let modified = SystemTime::now() - STAGE_GRACE - Duration::from_secs(60);
-            file.set_times(FileTimes::new().set_modified(modified))
-                .unwrap();
+            fs::File::create(path).unwrap();
+            age_stage(path);
         }
         fs::write(&recent, b"active").unwrap();
-        write_bytes(&dir, "x.json", b"published").unwrap();
+        write_bytes(dir, "x.json", b"published").unwrap();
         assert!(!old.exists());
         assert!(other.exists());
         assert_eq!(fs::read(recent).unwrap(), b"active");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_confirmed_export_replaces_only_the_selected_path() {
-        let dir = std::env::temp_dir().join(format!("veil-export-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let path = dir.join("Review.ics");
         fs::write(&path, b"old").unwrap();
         fs::write(dir.join("Other.ics"), b"other").unwrap();
         let occupied = dir.join(format!("Review.ics.{}.new", std::process::id()));
         fs::write(&occupied, b"existing sibling").unwrap();
+        age_stage(&occupied);
         write_path(&path, b"new").unwrap();
         assert_eq!(fs::read(path).unwrap(), b"new");
         assert_eq!(fs::read(dir.join("Other.ics")).unwrap(), b"other");
         assert_eq!(fs::read(occupied).unwrap(), b"existing sibling");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
     }
 }

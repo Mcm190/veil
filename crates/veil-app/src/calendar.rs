@@ -28,7 +28,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use mailcraft_model::{Event, Id, Occurrence};
-use mailcraft_time::{Date, DateTime, Weekday, Zone};
+use mailcraft_time::{Date, DateTime, Timestamp, Weekday, Zone};
 use serde::{Deserialize, Serialize};
 
 mod reminders;
@@ -165,6 +165,7 @@ pub struct Due {
     pub day: Date,
     pub title: String,
     pub start: DateTime,
+    pub starts_at: Timestamp,
     pub hosting: bool,
 }
 
@@ -248,7 +249,7 @@ fn without_invites(text: &str) -> String {
     let mut copied = 0;
     for (start, prefix) in lower.match_indices("veil:") {
         let before = &text[..start];
-        if start < copied || before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+        if start < copied || before.ends_with(|c: char| c.is_alphanumeric()) {
             continue;
         }
         let token_prefix = lower[..start]
@@ -267,6 +268,12 @@ fn without_invites(text: &str) -> String {
         if end > payload {
             out.push_str(&text[copied..start]);
             out.push_str(INVITE_REMOVED);
+            let opening = before.len() - before.trim_end_matches('_').len();
+            let link_body = &text[payload..end];
+            let closing = link_body.len() - link_body.trim_end_matches('_').len();
+            if opening > 0 && closing >= opening {
+                out.push_str(&text[end - opening..end]);
+            }
             copied = end;
         }
     }

@@ -6,7 +6,7 @@ use super::{
     zone,
 };
 use mailcraft_model::{Event, Id, zoned};
-use mailcraft_time::{Date, DateTime, Zone};
+use mailcraft_time::{Date, DateTime, Timestamp, Zone};
 use std::collections::HashSet;
 
 impl Store {
@@ -144,20 +144,18 @@ impl Store {
         let event = self.get(id)?;
         let twelve = self.settings.twelve_hour;
         let (start, end) = occurrence_times_in(event, day, zone);
-        let offset_at = |instant| zone.offset_at(instant);
-        let start_ts = if event.recurrence.is_some() && event.zone().is_some() {
-            event.occurrence_instant(day, &offset_at)
-        } else {
-            let repeated = day == event.start.date && event.start_repeated;
-            zoned::instant_of(start, repeated, &offset_at)
-        };
+        let (start_ts, _) = occurrence_instants(event, day, (start, end), zone);
         let offset = zone.offset_at(start_ts);
+        let end_label = if end.date == start.date {
+            end.time_short(twelve)
+        } else {
+            format!("{}, {}", end.date.long(), end.time_short(twelve))
+        };
         let mut text = format!(
-            "{}\n{}, {} – {} ({})\n",
+            "{}\n{}, {} – {end_label} ({})\n",
             event.title,
             start.date.long(),
             start.time_short(twelve),
-            end.time_short(twelve),
             zone_label(zone, offset),
         );
         if let Some(host) = &event.organizer
@@ -209,5 +207,26 @@ pub(super) fn occurrence_times_in(event: &Event, day: Date, here: Zone) -> (Date
     } else {
         let days = event.start.date.days_until(day);
         (event.start.add_days(days), event.end.add_days(days))
+    }
+}
+
+/// Resolve an occurrence's local times to actual instants, including the repeated clock hour.
+pub(super) fn occurrence_instants(
+    event: &Event,
+    day: Date,
+    (start, end): (DateTime, DateTime),
+    here: Zone,
+) -> (Timestamp, Timestamp) {
+    let offset_at = |instant| here.offset_at(instant);
+    if event.recurrence.is_some() && event.zone().is_some() {
+        let start = event.occurrence_instant(day, &offset_at);
+        let (first_start, first_end) = event.instants(&offset_at);
+        (start, start + (first_end - first_start))
+    } else {
+        let first = day == event.start.date;
+        (
+            zoned::instant_of(start, first && event.start_repeated, &offset_at),
+            zoned::instant_of(end, first && event.end_repeated, &offset_at),
+        )
     }
 }

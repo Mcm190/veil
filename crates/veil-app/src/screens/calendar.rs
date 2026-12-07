@@ -110,6 +110,21 @@ impl Default for View {
     }
 }
 
+impl View {
+    fn apply_week_preference(&mut self, settings: &Settings) {
+        if self.days == Days::Day {
+            return;
+        }
+        self.days = Days::week(settings);
+        let days = days_in_view(self.date, self.days, settings);
+        if !days.contains(&self.date)
+            && let Some(&first) = days.first()
+        {
+            self.date = first;
+        }
+    }
+}
+
 /// MailCraft's colour roles in Veil's palette.
 struct Tokens {
     surface: Color32,
@@ -148,9 +163,7 @@ fn regular(size: f32) -> FontId {
 
 fn calendar_button(ui: &Ui, rect: Rect, id: egui::Id, label: &str) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response
 }
 

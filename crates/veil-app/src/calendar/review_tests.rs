@@ -23,8 +23,15 @@ fn a_zoned_series_moves_when_only_its_organizer_changes_clocks() {
             .unwrap()
             .contains("13:00 – 13:30")
     );
-    assert!(store.due_in(after.add_minutes(-31), london).is_empty());
-    assert_eq!(store.due_in(after.add_minutes(-30), london)[0].start, after);
+    assert!(
+        store
+            .due_in(london.instant(after.add_minutes(-31)), london)
+            .is_empty()
+    );
+    assert_eq!(
+        store.due_in(london.instant(after.add_minutes(-30)), london)[0].start,
+        after
+    );
 }
 
 #[test]
@@ -36,10 +43,10 @@ fn a_rescheduled_hosted_meeting_gets_a_new_reminder() {
     store.dismiss(id, first.date);
     plan.title = "Daily standup".into();
     store.put(Some(id), &plan, "Max").unwrap();
-    assert!(store.due(first).is_empty());
+    assert!(store.due(zone().instant(first)).is_empty());
     plan.start = first.add_minutes(60);
     store.put(Some(id), &plan, "Max").unwrap();
-    assert_eq!(store.due(plan.start)[0].id, id);
+    assert_eq!(store.due(zone().instant(plan.start))[0].id, id);
 }
 
 #[test]
@@ -54,7 +61,7 @@ fn only_a_saved_update_from_the_same_organizer_resets_dismissal() {
         .import(ics("10", "host@example.org").as_bytes())
         .unwrap();
     let start = at(2026, 12, 7, 10, 0);
-    let id = store.due(start)[0].id;
+    let id = store.due(zone().instant(start))[0].id;
     store.dismiss(id, start.date);
     let impostor = store
         .import(ics("11", "other@example.org").as_bytes())
@@ -67,11 +74,11 @@ fn only_a_saved_update_from_the_same_organizer_resets_dismissal() {
     store.dir = Some(blocker);
     let update = ics("11", "host@example.org");
     assert!(store.import(update.as_bytes()).is_err());
-    assert!(store.due(start).is_empty());
+    assert!(store.due(zone().instant(start)).is_empty());
     assert_eq!(store.get(id).unwrap().start, start);
     store.dir = None;
     assert_eq!(store.import(update.as_bytes()).unwrap().updated, 1);
-    assert_eq!(store.due(start.add_minutes(30))[0].id, id);
+    assert_eq!(store.due(zone().instant(start.add_minutes(30)))[0].id, id);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -123,6 +130,12 @@ fn an_imported_range_stays_bounded_and_keeps_its_attendee_metadata() {
     let event = store.get(id).unwrap();
     assert_eq!(event.duration_minutes(), 2 * MAX_MINUTES);
     assert_eq!(event.attendees[0].address.email, "grace@example.org");
+    assert!(
+        store
+            .invitation(id, start.date)
+            .unwrap()
+            .contains("Monday, December 7, 2026, 10:00 – Wednesday, December 9, 2026, 10:00")
+    );
 }
 
 #[test]
@@ -132,4 +145,115 @@ fn invite_redaction_handles_adjacent_links_and_invisible_separators() {
     );
     assert_eq!(text.matches(INVITE_REMOVED).count(), 5, "{text}");
     assert!(text.ends_with("https://example.org/veil:agenda"));
+}
+
+#[test]
+fn markdown_emphasis_does_not_hide_invites_from_redaction() {
+    let input = "_veil:~first_ __VEIL:~second__ and unveil: the plan";
+    assert_eq!(
+        clean_notes(input),
+        format!("_{INVITE_REMOVED}_ __{INVITE_REMOVED}__ and unveil: the plan")
+    );
+}
+
+#[test]
+fn categories_keep_ordinary_names_but_do_not_store_or_export_invites() {
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:categories\r\nDTSTART:20261207T090000\r\nSUMMARY:Review\r\nCATEGORIES:Important,_veil:~sample_\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = Store::open(Some(scratch.path().to_owned()));
+    assert_eq!(store.import(ics).unwrap().added, 1);
+    let event = &store.events[0];
+    assert_eq!(event.categories.first().unwrap(), "Important");
+    assert!(event.categories[1].contains(INVITE_REMOVED));
+    assert!(
+        !std::fs::read_to_string(scratch.path().join(FILE))
+            .unwrap()
+            .contains("~sample")
+    );
+    let export = store.export(event.id).unwrap();
+    assert!(export.contains("CATEGORIES:Important"));
+    assert!(!export.contains("~sample"));
+}
+
+#[test]
+fn an_organizer_can_reschedule_after_renaming_their_profile() {
+    let mut host = Store::open(None);
+    let mut guest = Store::open(None);
+    let mut plan = draft("Sync", at(2026, 12, 7, 9, 0));
+    let id = host.put(None, &plan, "Max").unwrap();
+    assert_eq!(
+        guest
+            .import(host.export(id).unwrap().as_bytes())
+            .unwrap()
+            .added,
+        1
+    );
+    plan.start = plan.start.add_minutes(60);
+    host.put(Some(id), &plan, "Max Chen").unwrap();
+    assert_eq!(
+        guest
+            .import(host.export(id).unwrap().as_bytes())
+            .unwrap()
+            .updated,
+        1
+    );
+    assert_eq!(guest.events[0].start, plan.start);
+    assert_eq!(guest.len(), 1);
+}
+
+#[test]
+fn unsupported_versions_stay_in_place_even_if_their_event_shape_is_unknown() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(FILE);
+    let future = br#"{"formatVersion":2,"events":{}}"#;
+    std::fs::write(&path, future).unwrap();
+    let mut store = Store::open(Some(scratch.path().to_owned()));
+    assert!(
+        store
+            .set_settings(Settings::default())
+            .unwrap_err()
+            .contains("format 2")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), future);
+    assert!(!scratch.path().join(format!("{FILE}.bad")).exists());
+
+    let malformed = br#"{"formatVersion":1,"events":{}}"#;
+    std::fs::write(path, malformed).unwrap();
+    let mut store = Store::open(Some(scratch.path().to_owned()));
+    assert_eq!(
+        std::fs::read(scratch.path().join(format!("{FILE}.bad"))).unwrap(),
+        malformed
+    );
+    store.set_settings(Settings::default()).unwrap();
+}
+
+#[test]
+fn spring_forward_reminders_use_elapsed_minutes() {
+    let new_york = Zone::named("America/New_York").unwrap();
+    let utc = Zone::named("UTC").unwrap();
+    let mut store = Store::open(None);
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:spring\r\nDTSTART:20260308T070500Z\r\nDTEND:20260308T073500Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, new_york).unwrap();
+    let due_at = utc.instant(at(2026, 3, 8, 6, 50));
+    assert!(store.due_in(due_at - 1, new_york).is_empty());
+    let due = store.due_in(due_at, new_york);
+    assert_eq!(due[0].starts_at - due_at, 15 * 60);
+    assert_eq!(due[0].start, at(2026, 3, 8, 3, 5));
+}
+
+#[test]
+fn an_at_start_reminder_distinguishes_the_two_repeated_local_minutes() {
+    let london = Zone::named("Europe/London").unwrap();
+    let utc = Zone::named("UTC").unwrap();
+    let mut store = Store::open(None);
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:fall\r\nDTSTART:20261025T013000Z\r\nDTEND:20261025T020000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT0S\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, london).unwrap();
+    let second = utc.instant(at(2026, 10, 25, 1, 30));
+    assert_eq!(london.wall(second), london.wall(second - 3600));
+    assert!(store.due_in(second - 3600, london).is_empty());
+    assert!(store.due_in(second - 1, london).is_empty());
+    let due = store.due_in(second, london);
+    assert_eq!(due[0].starts_at, second);
+    store.dismiss(due[0].id, due[0].day);
+    assert!(store.due_in(second, london).is_empty());
 }

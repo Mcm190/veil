@@ -3,7 +3,6 @@
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use mailcraft_time::Weekday;
 
-use super::super::{Days, go_to};
 use super::reminder_combo;
 use crate::app::VeilApp;
 use crate::calendar;
@@ -109,11 +108,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         match app.calendar.set_settings(settings) {
             Ok(()) => {
                 let view = &mut app.calendar_view;
-                let settings = &app.calendar.settings;
-                if view.days != Days::Day {
-                    view.days = Days::week(settings);
-                    go_to(view, view.date, settings);
-                }
+                view.apply_week_preference(&app.calendar.settings);
                 view.settings = None;
                 view.dialog_notice = None;
                 view.scrolled_for = None;

@@ -53,14 +53,18 @@ fn the_reminder_shows_from_its_time_until_shortly_after_the_start() {
     let id = store
         .put(None, &draft("Review", at(2026, 12, 7, 10, 0)), "Max")
         .unwrap();
-    assert!(store.due(at(2026, 12, 7, 9, 44)).is_empty());
-    let due = store.due(at(2026, 12, 7, 9, 45));
+    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 44))).is_empty());
+    let due = store.due(zone().instant(at(2026, 12, 7, 9, 45)));
     assert_eq!(due.len(), 1);
     assert_eq!((due[0].id, due[0].hosting), (id, true));
-    assert_eq!(store.due(at(2026, 12, 7, 10, 10)).len(), 1);
-    assert!(store.due(at(2026, 12, 7, 10, 11)).is_empty());
+    assert_eq!(store.due(zone().instant(at(2026, 12, 7, 10, 10))).len(), 1);
+    assert!(
+        store
+            .due(zone().instant(at(2026, 12, 7, 10, 11)))
+            .is_empty()
+    );
     store.dismiss(id, Date::new(2026, 12, 7).unwrap());
-    assert!(store.due(at(2026, 12, 7, 9, 50)).is_empty());
+    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 50))).is_empty());
 }
 
 #[test]
@@ -76,21 +80,21 @@ fn reminders_change_within_a_cached_minute_and_after_an_edit() {
     };
     let id = store.put(None, &meeting, "Max").unwrap();
     let before = at(2026, 12, 7, 10, 0);
-    assert!(store.due(before).is_empty());
+    assert!(store.due(zone().instant(before)).is_empty());
     let due = DateTime {
         second: 30,
         ..before
     };
-    assert_eq!(store.due(due)[0].title, "Standup");
+    assert_eq!(store.due(zone().instant(due))[0].title, "Standup");
 
     let updated = Draft {
         title: "Renamed".into(),
         ..meeting
     };
     store.put(Some(id), &updated, "Max").unwrap();
-    assert_eq!(store.due(due)[0].title, "Renamed");
+    assert_eq!(store.due(zone().instant(due))[0].title, "Renamed");
     store.dismiss(id, start.date);
-    assert!(store.due(due).is_empty());
+    assert!(store.due(zone().instant(due)).is_empty());
 }
 
 #[test]
@@ -324,7 +328,7 @@ fn a_deleted_meetings_dismissals_do_not_pass_to_the_next() {
     store.remove(id).unwrap();
     let again = store.put(None, &draft("Second", start), "Max").unwrap();
     assert_eq!(again, id, "the id is given again");
-    assert_eq!(store.due(at(2026, 12, 7, 9, 50)).len(), 1);
+    assert_eq!(store.due(zone().instant(at(2026, 12, 7, 9, 50))).len(), 1);
 }
 
 #[test]
@@ -334,7 +338,7 @@ fn a_reminder_days_ahead_comes_due() {
     plan.reminder = None;
     let id = store.put(None, &plan, "Max").unwrap();
     store.events[0].reminder_minutes = Some(3 * 24 * 60);
-    let due = store.due(at(2026, 12, 7, 9, 0));
+    let due = store.due(zone().instant(at(2026, 12, 7, 9, 0)));
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].id, id);
 }

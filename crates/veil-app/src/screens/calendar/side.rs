@@ -47,7 +47,7 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 date_navigator(app, ui);
-                let now = calendar::local_now();
+                let now = mailcraft_time::now();
                 let due = reminder::calendar_capsule(app, ui, now);
                 for text in [&app.calendar_view.notice, &app.calendar.problem]
                     .into_iter()
@@ -56,7 +56,7 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
                     ui.label(RichText::new(text).small().color(MUTED));
                 }
                 ui.label(RichText::new("Coming up").font(theme::bold(14.0)));
-                upcoming(app, ui, now, due.as_ref());
+                upcoming(app, ui, calendar::zone().wall(now), due.as_ref());
             });
         });
 }
@@ -261,9 +261,7 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui, now: DateTime, due: Option<&Due>) {
             )
         };
         let label = format!("{}, {when}", shown.event.title);
-        resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
-        });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
         clipped(
             painter,
             pos2(rect.min.x + 14.0, rect.min.y + 13.0),

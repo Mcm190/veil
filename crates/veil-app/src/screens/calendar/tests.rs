@@ -134,6 +134,12 @@ fn a_work_week_preference_keeps_the_current_week() {
     weekday.apply_week_preference(&settings);
     assert_eq!((weekday.days, weekday.date), (Days::WorkWeek, wednesday));
 
+    weekday.apply_week_preference(&Settings {
+        work_week_only: false,
+        ..settings.clone()
+    });
+    assert_eq!((weekday.days, weekday.date), (Days::Week, wednesday));
+
     let mut day = View {
         date: sunday,
         days: Days::Day,

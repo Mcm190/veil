@@ -64,7 +64,7 @@ impl Store {
             )),
             Err(LoadError::Invalid(why)) => {
                 crate::log::note(&format!("calendar: {FILE} did not load: {why}"));
-                match set_aside(&dir) {
+                match set_aside(&dir, |path| fs::remove_file(path)) {
                     Ok(kept) => {
                         store.problem = Some(format!(
                             "Your saved calendar could not be read ({why}). It was kept as {kept} in Veil's folder."
@@ -191,9 +191,9 @@ impl Store {
                     ..Attendee::default()
                 })
                 .collect();
-            // Name-only organizers are matched on import, so keep the name from the first save.
-            if existing.is_none() {
-                event.organizer = (!host.is_empty()).then(|| Address::new(host, ""));
+            // Name-only organizers are matched on import. Keep the first name available.
+            if event.organizer.is_none() && !host.trim().is_empty() {
+                event.organizer = Some(Address::new(host, ""));
             }
         }
         let event = clean_event(event, zone());
@@ -390,9 +390,11 @@ fn lock_calendar(dir: &Path) -> io::Result<File> {
     }
 }
 
-/// Moves the unreadable `calendar.json` to the first free `calendar.json.bad`,
-/// `calendar.json.bad-2`, ... name, never over an earlier copy. Returns the name it got.
-fn set_aside(dir: &Path) -> Result<String, String> {
+/// Preserves the unreadable calendar under the first free backup name.
+fn set_aside(
+    dir: &Path,
+    unlink_source: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<String, String> {
     let source = dir.join(FILE);
     for n in 1..=100 {
         let name = if n == 1 {
@@ -404,9 +406,13 @@ fn set_aside(dir: &Path) -> Result<String, String> {
         // A hard link fails if the destination already exists, including dangling symlinks.
         match fs::hard_link(&source, &to) {
             Ok(()) => {
-                return fs::remove_file(&source)
-                    .map(|()| name)
-                    .map_err(|e| e.to_string());
+                // A future atomic save can replace the source while the backup remains intact.
+                if let Err(why) = unlink_source(&source) {
+                    crate::log::note(&format!(
+                        "calendar: backed up {FILE}, but cleanup failed: {why}"
+                    ));
+                }
+                return Ok(name);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(_) => match move_into_backup_dir(&source, &to) {

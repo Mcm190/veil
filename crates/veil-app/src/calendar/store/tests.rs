@@ -28,7 +28,7 @@ fn a_held_recovery_lock_refuses_saves_but_allows_reading_the_calendar() {
     );
     assert_eq!(fs::read(dir.join(FILE)).unwrap(), b"corrupt");
     assert!(!dir.join(format!("{FILE}.bad")).exists());
-    let kept = set_aside(dir).unwrap();
+    let kept = set_aside(dir, |path| fs::remove_file(path)).unwrap();
     drop(recovery);
 
     reader.set_settings(settings).unwrap();
@@ -79,4 +79,23 @@ fn the_rename_fallback_never_replaces_an_earlier_backup() {
     assert!(!source.exists());
     assert_eq!(fs::read(occupied).unwrap(), b"prior backup");
     assert_eq!(fs::read(backup.join(FILE)).unwrap(), b"original");
+}
+
+#[test]
+fn a_preserved_calendar_can_be_replaced_after_a_failed_unlink() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let mut store = Store::open(Some(dir.to_owned()));
+    let source = dir.join(FILE);
+    fs::write(&source, b"corrupt").unwrap();
+
+    let recovery = lock_calendar(dir).unwrap();
+    let kept = set_aside(dir, |_| Err(io::Error::from(ErrorKind::PermissionDenied))).unwrap();
+    drop(recovery);
+    assert_eq!(fs::read(&source).unwrap(), b"corrupt");
+    assert_eq!(fs::read(dir.join(&kept)).unwrap(), b"corrupt");
+
+    store.set_settings(Settings::default()).unwrap();
+    assert!(matches!(read_calendar(dir), Ok(CalendarLoad::File(_))));
+    assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
 }

@@ -259,6 +259,39 @@ fn an_at_start_reminder_distinguishes_the_two_repeated_local_minutes() {
 }
 
 #[test]
+fn a_hosted_meeting_keeps_its_first_nonempty_organizer() {
+    let mut host = Store::open(None);
+    let mut guest = Store::open(None);
+    let mut plan = draft("Sync", at(2026, 12, 7, 9, 0));
+    let id = host.put(None, &plan, " ").unwrap();
+    assert!(host.get(id).unwrap().organizer.is_none());
+
+    host.put(Some(id), &plan, "Max").unwrap();
+    assert_eq!(
+        host.get(id).unwrap().organizer.as_ref().unwrap().name,
+        "Max"
+    );
+    assert_eq!(
+        guest
+            .import(host.export(id).unwrap().as_bytes())
+            .unwrap()
+            .added,
+        1
+    );
+
+    plan.start = plan.start.add_minutes(60);
+    host.put(Some(id), &plan, "Max Chen").unwrap();
+    assert_eq!(
+        guest
+            .import(host.export(id).unwrap().as_bytes())
+            .unwrap()
+            .updated,
+        1
+    );
+    assert_eq!(guest.events[0].start, plan.start);
+}
+
+#[test]
 fn equal_uids_cannot_replace_an_organizerless_meeting() {
     let ics = |title| {
         format!(

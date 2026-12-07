@@ -152,8 +152,16 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
 
 fn countdown(starts_at: Timestamp, now: Timestamp) -> String {
     let seconds = starts_at - now;
-    if seconds <= 0 {
+    if seconds == 0 {
         return String::from("Starting now");
+    }
+    if seconds < 0 {
+        let minutes_ago = -seconds / 60;
+        return if minutes_ago == 0 {
+            String::from("Just started")
+        } else {
+            format!("Started {minutes_ago} min ago")
+        };
     }
     let minutes = (seconds + 59) / 60;
     match minutes {
@@ -179,5 +187,8 @@ mod tests {
         assert_eq!(countdown(86_400, 0), "in 1 day");
         assert_eq!(countdown(86_460, 0), "in 1 day");
         assert_eq!(countdown(2 * 86_400, 0), "in 2 days");
+        assert_eq!(countdown(0, 5), "Just started");
+        assert_eq!(countdown(0, 7 * 60 + 20), "Started 7 min ago");
+        assert_eq!(countdown(0, 10 * 60), "Started 10 min ago");
     }
 }

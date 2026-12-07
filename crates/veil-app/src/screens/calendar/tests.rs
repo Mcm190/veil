@@ -90,8 +90,7 @@ fn short_meetings_have_click_targets_beside_adjacent_meetings() {
         assert!((short.1 - short.0) as f32 * hour_h / 60.0 - 2.0 >= 6.0);
     }
     let late = clickable_span((1439, 1439), hour_h);
-    assert_eq!(late.1, DAY_MINUTES);
-    assert!((late.1 - late.0) as f32 * hour_h / 60.0 - 2.0 >= 6.0);
+    assert_eq!(late, (1439, DAY_MINUTES));
 }
 
 #[test]
@@ -117,6 +116,10 @@ fn a_file_name_keeps_only_safe_characters() {
         "Q4 review_ plan____x.ics"
     );
     assert_eq!(file_name("..."), "Meeting.ics");
+    for title in ["con", "NUL", "Aux", "COM9", "Lpt2", "LPT²"] {
+        assert_eq!(file_name(title), "Meeting.ics");
+    }
+    assert_eq!(file_name("COM10"), "COM10.ics");
 }
 
 #[test]

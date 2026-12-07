@@ -1,11 +1,11 @@
 //! Day headers and the scrollable hour grid.
 
 use eframe::egui::{self, Align2, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
+use mailcraft_model::Id;
 use mailcraft_time::{Date, DateTime};
 
-use super::{DAY_MINUTES, T, blocks, dialogs::open_editor, mix, open_details, regular};
-use crate::app::VeilApp;
-use crate::calendar::{self, Shown};
+use super::{DAY_MINUTES, T, View, blocks, calendar_button, mix, regular};
+use crate::calendar::{self, Settings, Shown};
 use crate::theme;
 
 const GUTTER_W: f32 = 62.0;
@@ -18,16 +18,26 @@ const MIN_CLICKABLE_H: f32 = 6.0;
 // when their click targets would otherwise overlap.
 pub(super) fn clickable_span((start, end): (i64, i64), hour_h: f32) -> (i64, i64) {
     let min_minutes = ((MIN_CLICKABLE_H + 2.0) * 60.0 / hour_h).ceil() as i64;
-    let start = start.min(DAY_MINUTES - min_minutes);
-    (start, end.max(start + min_minutes))
+    (start, end.max(start + min_minutes).min(DAY_MINUTES))
 }
 /// Most blocks laid out in one day column.
 const MAX_BLOCKS: usize = 200;
 
-pub(super) fn show(app: &mut VeilApp, ui: &mut Ui, days: &[Date], shown: &[Shown]) {
+pub(super) enum Selection {
+    Meeting(Id, Date),
+    Slot(DateTime),
+}
+
+pub(super) fn show(
+    view: &mut View,
+    settings: &Settings,
+    ui: &mut Ui,
+    days: &[Date],
+    shown: &[Shown<'_>],
+) -> Option<Selection> {
     let columns = Columns::new(ui.max_rect(), days.len());
     day_headers(ui, &columns, days);
-    hour_grid(app, ui, &columns, days, shown);
+    hour_grid(view, settings, ui, &columns, days, shown)
 }
 
 /// Where each day's column is: the time bar on the left, then the days in equal widths.
@@ -133,8 +143,14 @@ fn paint_hour(painter: &Painter, at: egui::Pos2, hour: u8, twelve: bool) {
     );
 }
 
-fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], shown: &[Shown]) {
-    let settings = app.calendar.settings.clone();
+fn hour_grid(
+    view: &mut View,
+    settings: &Settings,
+    ui: &mut Ui,
+    cols: &Columns,
+    days: &[Date],
+    shown: &[Shown<'_>],
+) -> Option<Selection> {
     let scale = i64::from(settings.time_scale.max(1));
     let hour_h = ROW_H * 60.0 / scale as f32;
     let height = hour_h * 24.0;
@@ -149,9 +165,9 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
     let mut area = egui::ScrollArea::vertical()
         .id_salt("calendar-hours")
         .auto_shrink([false, false]);
-    if app.calendar_view.scrolled_for != Some(settings.time_scale) {
+    if view.scrolled_for != Some(settings.time_scale) {
         area = area.vertical_scroll_offset(((work_start - 60).max(0) as f32) / 60.0 * hour_h);
-        app.calendar_view.scrolled_for = Some(settings.time_scale);
+        view.scrolled_for = Some(settings.time_scale);
     }
     let mut clicked_slot = None;
     let mut clicked_event = None;
@@ -225,7 +241,7 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
 
         // The meetings, side by side where they overlap.
         for (i, day) in days.iter().enumerate() {
-            let mut blocks: Vec<(&Shown, (i64, i64))> = shown
+            let mut blocks: Vec<(&Shown<'_>, (i64, i64))> = shown
                 .iter()
                 .filter_map(|s| {
                     blocks::span_on(s, *day).map(|span| (s, clickable_span(span, hour_h)))
@@ -239,18 +255,22 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
                 let lane = (cols.width - 6.0) / columns as f32;
                 let inset = (lane * 0.2).min(2.0);
                 let x = cols.x(i) + 2.0 + column as f32 * lane;
-                let y0 = y_of(top, *start) + 1.0;
+                // Keep the leading edge at the actual time, including in the last minute.
+                let y0 = y_of(top, *start);
                 // A short meeting grows to be readable, but never under the next block it
                 // shares width with.
                 let next_top = blocks::next_start(&spans, &packed, (*end, column, columns))
                     .map_or(y_of(top, DAY_MINUTES), |later| y_of(top, later) - 1.0);
-                let y1 = (y_of(top, *end) - 1.0).max((y0 + MIN_BLOCK_H).min(next_top));
+                let y1 = (y_of(top, *end) - 1.0)
+                    .max((y0 + MIN_BLOCK_H).min(next_top))
+                    .max(y0);
                 let block = Rect::from_min_max(pos2(x, y0), pos2(x + lane - inset, y1));
-                let resp = ui.interact(
+                let resp = calendar_button(
+                    ui,
                     block,
                     ui.scope_id()
                         .with(("calendar-block", item.event.id, item.at.day, *day)),
-                    Sense::click(),
+                    &item.event.title,
                 );
                 let past = item.at.end <= now;
                 blocks::paint_block(
@@ -258,7 +278,7 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
                     block,
                     item,
                     settings.twelve_hour,
-                    resp.hovered(),
+                    resp.hovered() || resp.has_focus(),
                     past,
                 );
                 let resp = resp.on_hover_ui(|ui| blocks::tooltip(ui, item, settings.twelve_hour));
@@ -294,9 +314,7 @@ fn hour_grid(app: &mut VeilApp, ui: &mut Ui, cols: &Columns, days: &[Date], show
             }
         }
     });
-    if let Some((id, day)) = clicked_event {
-        open_details(app, id, day);
-    } else if let Some(start) = clicked_slot {
-        open_editor(app, start);
-    }
+    clicked_event
+        .map(|(id, day)| Selection::Meeting(id, day))
+        .or_else(|| clicked_slot.map(Selection::Slot))
 }

@@ -1,11 +1,13 @@
 //! Calendar persistence and meeting edits.
 
 use super::{
-    CalendarFile, Draft, FILE, MAX_EVENTS, MAX_FILE, MAX_TITLE, Settings, Shown, Store, clean_line,
-    clean_notes, hosting,
+    CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE, MAX_IMPORTED_MINUTES,
+    MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, REMINDERS, Settings, Shown, Store,
+    clean_line, clean_notes, hosting, zone,
 };
-use mailcraft_model::{Address, Attendee, Event, Id, Occurrence};
-use mailcraft_time::{Date, DateTime};
+use crate::json_file::LoadError;
+use mailcraft_model::{Address, Attendee, Event, Id, zoned};
+use mailcraft_time::{Date, DateTime, Zone};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -24,35 +26,44 @@ impl Store {
         let Some(dir) = store.dir.clone() else {
             return store;
         };
-        match crate::json_file::load::<CalendarFile>(&dir, FILE, MAX_FILE) {
+        match crate::json_file::load_checked::<CalendarFile>(&dir, FILE, MAX_FILE) {
+            Ok(Some(file)) if file.format_version != FILE_FORMAT_VERSION => store.block(format!(
+                "This version of Veil cannot open calendar format {}. {FILE} was left in place.",
+                file.format_version
+            )),
+            Ok(Some(file)) if file.events.len() > MAX_EVENTS => store.block(format!(
+                "Your saved calendar holds more than {MAX_EVENTS} meetings. Reduce the count in {FILE} or move the file before restarting Veil."
+            )),
             Ok(Some(file)) => {
                 store.settings = file.settings.cleaned();
-                store.events = file.events.into_iter().take(MAX_EVENTS).collect();
+                let here = zone();
+                store.events = file.events.into_iter().map(|e| clean_event(e, here)).collect();
             }
             Ok(None) => {}
-            Err(why) => {
+            Err(LoadError::Io(why)) => store.block(format!(
+                "Your saved calendar could not be read ({why}). {FILE} was left in place. Restart Veil to try again."
+            )),
+            Err(LoadError::Invalid(why)) => {
                 crate::log::note(&format!("calendar: {FILE} did not load: {why}"));
-                // Keep the old file for the person to recover, out of the way of the next save.
                 match set_aside(&dir) {
                     Ok(kept) => {
                         store.problem = Some(format!(
                             "Your saved calendar could not be read ({why}). It was kept as {kept} in Veil's folder."
                         ));
                     }
-                    Err(moved) => {
-                        crate::log::note(&format!(
-                            "calendar: setting {FILE} aside failed: {moved}"
-                        ));
-                        let blocked = format!(
-                            "Your saved calendar could not be read ({why}) or set aside ({moved}). Veil will not save over it: move {FILE} out of Veil's folder, then restart Veil."
-                        );
-                        store.problem = Some(blocked.clone());
-                        store.blocked = Some(blocked);
-                    }
+                    Err(moved) => store.block(format!(
+                        "Your saved calendar could not be read ({why}) or set aside ({moved}). Move {FILE} out of Veil's folder, then restart Veil."
+                    )),
                 }
             }
         }
         store
+    }
+
+    fn block(&mut self, problem: String) {
+        crate::log::note(&format!("calendar: {problem}"));
+        self.problem = Some(problem.clone());
+        self.blocked = Some(problem);
     }
 
     /// Writes the calendar. Refused while an unreadable file could not be set aside, and when
@@ -65,6 +76,7 @@ impl Store {
             return Ok(());
         };
         let file = CalendarFile {
+            format_version: FILE_FORMAT_VERSION,
             settings: self.settings.clone(),
             events: self.events.clone(),
         };
@@ -115,96 +127,176 @@ impl Store {
     }
 
     pub(super) fn next_id(&self) -> Id {
-        self.events.iter().map(|e| e.id).max().unwrap_or(0) + 1
+        let max = self.events.iter().map(|e| e.id).max().unwrap_or(0);
+        max.checked_add(1)
+            .unwrap_or_else(|| (1..).find(|&id| self.get(id).is_none()).unwrap_or_default())
     }
 
     /// Keeps a new meeting you host, or replaces meeting `id` with the draft. Returns its id.
     pub fn put(&mut self, id: Option<Id>, draft: &Draft, host: &str) -> Result<Id, String> {
-        if let Some(problem) = draft.problem() {
-            return Err(problem.to_owned());
+        let existing = id.and_then(|id| self.get(id));
+        if existing.is_none_or(hosting) {
+            if let Some(problem) = draft.problem() {
+                return Err(problem.to_owned());
+            }
+        } else if draft.title.trim().is_empty() {
+            return Err(String::from("Give the meeting a title."));
         }
-        let existing = id.and_then(|id| self.get(id).cloned());
         if existing.is_none() && self.events.len() >= MAX_EVENTS {
             return Err(format!(
                 "Your calendar holds {MAX_EVENTS} meetings. Delete some to add another."
             ));
         }
-        let mut event = existing.unwrap_or_else(|| Event {
+        let mut event = existing.cloned().unwrap_or_else(|| Event {
             id: self.next_id(),
             uid: new_uid(),
             ..Event::default()
         });
-        event.title = clean_line(&draft.title, MAX_TITLE);
-        event.description = clean_notes(&draft.notes);
-        event.start = draft.start;
-        event.end = draft.start.add_minutes(draft.minutes);
-        event.all_day = false;
+        event.title = draft.title.clone();
+        event.description = draft.notes.clone();
         event.reminder_minutes = draft.reminder;
-        event.attendees = draft
-            .people
-            .iter()
-            .map(|name| Attendee {
-                address: Address::new(name.as_str(), ""),
-                ..Attendee::default()
-            })
-            .collect();
         if hosting(&event) {
-            let host = clean_line(host, veil_call::app_msg::MAX_NAME_CHARS);
+            event.start = draft.start;
+            event.end = draft.start.add_minutes(draft.minutes);
+            event.reminder_minutes = draft.reminder.filter(|m| REMINDERS.contains(m));
+            event.attendees = draft
+                .people
+                .iter()
+                .take(MAX_PEOPLE)
+                .map(|name| Attendee {
+                    address: Address::new(name.as_str(), ""),
+                    ..Attendee::default()
+                })
+                .collect();
             event.organizer = (!host.is_empty()).then(|| Address::new(host, ""));
         }
+        let event = clean_event(event, zone());
         let id = event.id;
+        let moved = existing.is_some_and(|previous| schedule_changed(previous, &event));
         self.commit(|store| match store.events.iter_mut().find(|e| e.id == id) {
             Some(slot) => *slot = event,
             None => store.events.push(event),
         })?;
+        if moved {
+            self.clear_dismissals(id);
+        }
         Ok(id)
     }
 
     pub fn remove(&mut self, id: Id) -> Result<(), String> {
         self.commit(|store| store.events.retain(|e| e.id != id))?;
         // The id may be given to the next meeting: its dismissals go with this one.
-        self.dismissed.retain(|(dismissed, _)| *dismissed != id);
+        self.clear_dismissals(id);
         Ok(())
     }
 
+    pub(super) fn clear_dismissals(&mut self, id: Id) {
+        self.dismissed.retain(|(dismissed, _)| *dismissed != id);
+    }
+
     /// Every occurrence from `from` to `to` (inclusive), in start order.
-    pub fn between(&self, from: Date, to: Date) -> Vec<Shown> {
-        self.occurrences(from, to)
-            .into_iter()
-            .map(|(event, at)| Shown {
-                event: event.clone(),
-                at,
-            })
+    pub fn between(&self, from: Date, to: Date) -> Vec<Shown<'_>> {
+        self.between_in(from, to, zone())
+    }
+
+    pub(super) fn between_in(&self, from: Date, to: Date, here: Zone) -> Vec<Shown<'_>> {
+        let mut shown: Vec<_> = self.occurrences(from, to, here).collect();
+        shown.sort_by_key(|s| (s.at.start, s.at.end, s.event.id));
+        shown
+    }
+
+    pub fn days_with_meetings(&self, from: Date, to: Date) -> HashSet<Date> {
+        self.occurrences(from, to, zone())
+            .map(|s| s.at.start.date)
             .collect()
     }
 
-    pub fn upcoming_today(&self, now: DateTime, limit: usize) -> Vec<Shown> {
-        self.occurrences(now.date, now.date)
+    pub fn upcoming_today(&self, now: DateTime) -> impl Iterator<Item = Shown<'_>> {
+        self.between(now.date, now.date)
             .into_iter()
-            .filter(|(_, at)| at.start.date == now.date && at.start >= now)
-            .take(limit)
-            .map(|(event, at)| Shown {
-                event: event.clone(),
-                at,
-            })
-            .collect()
+            .filter(move |s| s.at.start.date == now.date && s.at.start >= now)
     }
 
-    fn occurrences(&self, from: Date, to: Date) -> Vec<(&Event, Occurrence)> {
-        let mut occurrences: Vec<_> = self
-            .events
+    pub(super) fn occurrences(
+        &self,
+        from: Date,
+        to: Date,
+        here: Zone,
+    ) -> impl Iterator<Item = Shown<'_>> {
+        self.events
             .iter()
             .filter(|event| !event.cancelled)
-            .flat_map(|event| {
+            .flat_map(move |event| {
                 event
-                    .occurrences(from, to)
+                    .occurrences_in(from, to, &|ts| here.offset_at(ts))
                     .into_iter()
-                    .map(move |at| (event, at))
+                    .map(move |mut at| {
+                        // MailCraft's non-zoned expansion rounds the length to whole minutes.
+                        if event.recurrence.is_none() || event.zone().is_none() {
+                            at.end = event.end.add_days(event.start.date.days_until(at.day));
+                        }
+                        Shown { event, at }
+                    })
             })
-            .collect();
-        occurrences.sort_by_key(|(event, at)| (at.start, at.end, event.id));
-        occurrences
     }
+}
+
+pub(super) fn schedule_changed(previous: &Event, current: &Event) -> bool {
+    previous.start != current.start
+        || previous.start_zone != current.start_zone
+        || previous.start_repeated != current.start_repeated
+        || previous.all_day != current.all_day
+        || previous.recurrence != current.recurrence
+        || previous.exceptions != current.exceptions
+}
+
+pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
+    event.title = clean_line(&event.title, MAX_TITLE);
+    if event.title.is_empty() {
+        event.title = String::from("Untitled meeting");
+    }
+    event.description = clean_notes(&event.description);
+    event.location = clean_line(&event.location, MAX_TITLE);
+    event.online = None;
+    event.attendees.truncate(MAX_PEOPLE);
+    for address in event
+        .attendees
+        .iter_mut()
+        .map(|a| &mut a.address)
+        .chain(&mut event.organizer)
+    {
+        address.name = clean_line(&address.name, veil_call::app_msg::MAX_NAME_CHARS);
+        address.email = clean_line(&address.email, 254);
+    }
+    event
+        .attendees
+        .retain(|a| !a.address.name.is_empty() || !a.address.email.is_empty());
+    event.organizer = event
+        .organizer
+        .filter(|a| !a.name.is_empty() || !a.email.is_empty());
+    event.reminder_minutes = event.reminder_minutes.filter(|m| *m <= MAX_REMINDER);
+
+    let limit = if hosting(&event) {
+        MAX_MINUTES
+    } else {
+        MAX_IMPORTED_MINUTES
+    };
+    let offset_at = |ts| here.offset_at(ts);
+    let start = zoned::instant_of(event.start, event.start_repeated, &offset_at);
+    let end = zoned::instant_of(event.end, event.end_repeated, &offset_at);
+    if event.all_day {
+        let days = event
+            .start
+            .date
+            .days_until(event.end.date)
+            .clamp(1, limit / (24 * 60));
+        event.start = DateTime::at_midnight(event.start.date);
+        event.end = event.start.add_days(days);
+    } else if end <= start || end - start > limit * 60 {
+        let duration = if end <= start { 5 } else { limit };
+        (event.end, event.end_repeated) = zoned::wall_of(start + duration * 60, &offset_at);
+    }
+    event
 }
 
 /// Moves the unreadable `calendar.json` to the first free `calendar.json.bad`,
@@ -217,20 +309,16 @@ fn set_aside(dir: &std::path::Path) -> Result<String, String> {
             format!("{FILE}.bad-{n}")
         };
         let to = dir.join(&name);
-        if to.exists() {
-            continue;
-        }
-        // A hard link fails if `to` exists, so even a copy made since the check is kept.
-        return match std::fs::hard_link(dir.join(FILE), &to) {
-            Ok(()) => std::fs::remove_file(dir.join(FILE))
-                .map(|()| name)
-                .map_err(|e| e.to_string()),
+        // A hard link fails if the destination already exists, including dangling symlinks.
+        match std::fs::hard_link(dir.join(FILE), &to) {
+            Ok(()) => {
+                return std::fs::remove_file(dir.join(FILE))
+                    .map(|()| name)
+                    .map_err(|e| e.to_string());
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            // Some file systems have no hard links: a rename, just checked to be free.
-            Err(_) => std::fs::rename(dir.join(FILE), &to)
-                .map(|()| name)
-                .map_err(|e| e.to_string()),
-        };
+            Err(e) => return Err(e.to_string()),
+        }
     }
     Err(String::from("too many earlier copies"))
 }

@@ -55,14 +55,14 @@ pub fn show(
             ui.set_width(width);
             let close = title_row(ui, title, width);
             ui.add_space(GAP);
-            // A new modal is first sized at egui's default area size (400 high) and a scroll
-            // area only fills what its area had last frame, so without a minimum a tall dialog
-            // stays clipped at 400. `auto_shrink` still fits it to shorter content.
             let tallest = max_height(window.y);
-            egui::ScrollArea::vertical()
+            let size_id = egui::Id::unique(("veil-dialog-content-height", id));
+            let measured = ctx.data_mut(|data| data.get_temp::<f32>(size_id));
+            // The remembered content can grow beyond the modal's previous frame size.
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt(("veil-dialog-scroll", id))
                 .max_height(tallest)
-                .min_scrolled_height(tallest)
+                .min_scrolled_height(measured.unwrap_or(tallest).min(tallest))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.with_layout(Layout::top_down(Align::Center), |ui| {
@@ -71,6 +71,10 @@ pub fn show(
                         add(ui);
                     });
                 });
+            ctx.data_mut(|data| data.insert_temp(size_id, scroll.content_size.y));
+            if measured != Some(scroll.content_size.y) {
+                ctx.request_repaint();
+            }
             close
         });
     !(modal.inner || modal.should_close())

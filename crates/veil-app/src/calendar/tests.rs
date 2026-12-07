@@ -1,10 +1,10 @@
 use super::*;
 
-fn at(y: i32, m: u8, d: u8, h: u8, min: u8) -> DateTime {
+pub(super) fn at(y: i32, m: u8, d: u8, h: u8, min: u8) -> DateTime {
     DateTime::new(Date::new(y, m, d).unwrap(), h, min, 0).unwrap()
 }
 
-fn draft(title: &str, start: DateTime) -> Draft {
+pub(super) fn draft(title: &str, start: DateTime) -> Draft {
     Draft {
         title: title.into(),
         start,
@@ -56,7 +56,7 @@ fn the_reminder_shows_from_its_time_until_shortly_after_the_start() {
     assert!(store.due(at(2026, 12, 7, 9, 44)).is_empty());
     let due = store.due(at(2026, 12, 7, 9, 45));
     assert_eq!(due.len(), 1);
-    assert_eq!((due[0].id, due[0].minutes, due[0].hosting), (id, 15, true));
+    assert_eq!((due[0].id, due[0].hosting), (id, true));
     assert_eq!(store.due(at(2026, 12, 7, 10, 10)).len(), 1);
     assert!(store.due(at(2026, 12, 7, 10, 11)).is_empty());
     store.dismiss(id, Date::new(2026, 12, 7).unwrap());
@@ -75,10 +75,10 @@ fn reminders_change_within_a_cached_minute_and_after_an_edit() {
         ..draft("Standup", start)
     };
     let id = store.put(None, &meeting, "Max").unwrap();
-    let before = at(2026, 12, 7, 9, 59);
+    let before = at(2026, 12, 7, 10, 0);
     assert!(store.due(before).is_empty());
     let due = DateTime {
-        second: 31,
+        second: 30,
         ..before
     };
     assert_eq!(store.due(due)[0].title, "Standup");
@@ -114,7 +114,7 @@ fn an_exported_meeting_comes_back_as_someone_elses_without_any_invite() {
         Date::new(2026, 12, 8).unwrap(),
     );
     assert_eq!(theirs.len(), 1);
-    let event = &theirs[0].event;
+    let event = theirs[0].event;
     assert!(!hosting(event));
     assert_eq!(event.title, "Planning");
     assert_eq!(event.start, at(2026, 12, 8, 14, 30));
@@ -140,15 +140,11 @@ fn hostile_files_are_refused_or_cut_to_size() {
     let ics = format!(
         "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:{long}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     );
-    if let Ok(report) = store.import(ics.as_bytes()) {
-        assert_eq!(report.added, 1);
-        let event = &store.between(
-            Date::new(2026, 12, 7).unwrap(),
-            Date::new(2026, 12, 7).unwrap(),
-        )[0]
-        .event;
-        assert!(event.title.chars().count() <= MAX_TITLE);
-    }
+    let report = store.import(ics.as_bytes()).unwrap();
+    assert_eq!(report.added, 1);
+    let day = Date::new(2026, 12, 7).unwrap();
+    let event = store.between(day, day)[0].event;
+    assert!(event.title.chars().count() <= MAX_TITLE);
     // Arbitrary bytes never panic.
     let mut seed = 0x9E37_79B9_u32;
     for _ in 0..200 {
@@ -165,7 +161,7 @@ fn hostile_files_are_refused_or_cut_to_size() {
     }
 }
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(super) fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veil-cal-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -199,7 +195,7 @@ fn invite_links_never_stay_in_notes() {
     let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261207T090000\r\nDTEND:20261207T100000\r\nSUMMARY:x\r\nDESCRIPTION:Use\tveil:~secret\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     store.import(ics.as_bytes()).unwrap();
     let day = Date::new(2026, 12, 7).unwrap();
-    let imported = &store.between(day, day)[0].event;
+    let imported = store.between(day, day)[0].event;
     assert!(!imported.description.contains("veil:"));
 }
 
@@ -340,7 +336,7 @@ fn a_reminder_days_ahead_comes_due() {
     store.events[0].reminder_minutes = Some(3 * 24 * 60);
     let due = store.due(at(2026, 12, 7, 9, 0));
     assert_eq!(due.len(), 1);
-    assert_eq!((due[0].id, due[0].minutes), (id, 3 * 24 * 60));
+    assert_eq!(due[0].id, id);
 }
 
 #[test]

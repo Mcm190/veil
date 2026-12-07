@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSString};
 
 /// Shows the open panel titled `title` and calls `done` with the result on the main thread.
 pub fn pick_file(title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
@@ -42,6 +42,7 @@ pub fn pick_file(title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'stati
 /// Shows the save panel, with the system's normal confirmation before replacing a file.
 pub fn save_file(
     title: &str,
+    pattern: &'static str,
     suggested: String,
     done: impl FnOnce(Option<PathBuf>) + Send + 'static,
 ) {
@@ -53,6 +54,16 @@ pub fn save_file(
         };
         let panel = NSSavePanel::savePanel(mtm);
         panel.setMessage(Some(&NSString::from_str(&title)));
+        if let Some(extension) = pattern
+            .strip_prefix("*.")
+            .filter(|ext| !ext.is_empty() && ext.bytes().all(|c| c.is_ascii_alphanumeric()))
+        {
+            let types = NSArray::from_retained_slice(&[NSString::from_str(extension)]);
+            // AppKit adds the first allowed extension when the user leaves it out.
+            #[allow(deprecated)]
+            panel.setAllowedFileTypes(Some(&types));
+            panel.setAllowsOtherFileTypes(false);
+        }
         panel.setNameFieldStringValue(&NSString::from_str(&suggested));
         if panel.runModal() != NSModalResponseOK {
             done(None);

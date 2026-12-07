@@ -1,15 +1,13 @@
 //! iCalendar interchange and plain-text invitations.
 
 use super::{
-    HOW_TO_JOIN, Imported, MAX_EVENTS, MAX_ICS, MAX_IMPORT, MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER,
-    MAX_TITLE, MAX_UID, Store, clean_line, clean_notes, hosting, people, store::new_uid, zone,
+    HOW_TO_JOIN, Imported, MAX_EVENTS, MAX_ICS, MAX_IMPORT, MAX_UID, Store, hosting, people,
+    store::{clean_event, new_uid, schedule_changed},
+    zone,
 };
 use mailcraft_model::{Event, Id, zoned};
-use mailcraft_time::{Date, DateTime, Timestamp, Zone};
-
-fn offset_at(ts: Timestamp) -> i32 {
-    zone().offset_at(ts)
-}
+use mailcraft_time::{Date, DateTime, Zone};
+use std::collections::HashSet;
 
 impl Store {
     /// The meeting as an `.ics` file other calendars read: in this device's named zone when
@@ -37,12 +35,16 @@ impl Store {
     /// Reads `bytes` as an `.ics` file. A meeting whose UID is already here is updated, unless
     /// you host it; a new one is added as someone else's.
     pub fn import(&mut self, bytes: &[u8]) -> Result<Imported, String> {
+        self.import_in(bytes, zone())
+    }
+
+    pub(super) fn import_in(&mut self, bytes: &[u8], here: Zone) -> Result<Imported, String> {
         if bytes.len() > MAX_ICS {
             return Err(String::from("That file is too large for a calendar file."));
         }
         let text = std::str::from_utf8(bytes)
             .map_err(|_| String::from("That file is not a calendar (.ics) file."))?;
-        let file = mailcraft_ical::parse_events(text, &offset_at, MAX_IMPORT);
+        let file = mailcraft_ical::parse_events(text, &|ts| here.offset_at(ts), MAX_IMPORT);
         if file.events.is_empty() {
             return Err(String::from("That file has no meetings in it."));
         }
@@ -50,8 +52,11 @@ impl Store {
             notes: file.notes.clone(),
             ..Imported::default()
         };
-        let before = (self.events.clone(), self.settings.clone());
-        for incoming in file.events {
+        let before = self.events.clone();
+        let mut moved = HashSet::new();
+        let mut full = false;
+        let mut different_organizer = false;
+        for mut incoming in file.events {
             let uid = incoming.uid.trim();
             if uid.chars().count() > MAX_UID || uid.chars().any(char::is_control) {
                 // Cut or cleaned, it could match a different meeting: leave it out.
@@ -63,19 +68,32 @@ impl Store {
                 }
                 continue;
             }
-            let incoming = cleaned_import(incoming);
+            incoming.uid = uid.to_owned();
+            incoming.imported = String::from("ics");
+            let incoming = clean_event(incoming, here);
             let uid = incoming.uid.clone();
             let same = (!uid.is_empty())
                 .then(|| self.events.iter().position(|e| e.uid == uid))
                 .flatten();
             match same {
                 Some(index) if hosting(&self.events[index]) => report.skipped += 1,
+                Some(index) if !same_organizer(&self.events[index], &incoming) => {
+                    different_organizer = true;
+                    report.skipped += 1;
+                }
                 Some(index) => {
-                    let id = self.events[index].id;
+                    let previous = &self.events[index];
+                    let id = previous.id;
+                    if schedule_changed(previous, &incoming) {
+                        moved.insert(id);
+                    }
                     self.events[index] = Event { id, ..incoming };
                     report.updated += 1;
                 }
-                None if self.events.len() >= MAX_EVENTS => report.skipped += 1,
+                None if self.events.len() >= MAX_EVENTS => {
+                    full = true;
+                    report.skipped += 1;
+                }
                 None => {
                     let id = self.next_id();
                     let uid = if uid.is_empty() { new_uid() } else { uid };
@@ -88,10 +106,28 @@ impl Store {
                 }
             }
         }
+        if different_organizer {
+            report.notes.insert(
+                0,
+                String::from(
+                    "An update was skipped because its organizer differs from the saved meeting.",
+                ),
+            );
+        }
+        if full {
+            report.notes.insert(
+                0,
+                format!("Your calendar holds {MAX_EVENTS} meetings. Delete some to add the rest."),
+            );
+        }
         if report.added + report.updated > 0 {
             if let Err(why) = self.save() {
-                (self.events, self.settings) = before;
+                self.events = before;
                 return Err(why);
+            }
+            // Update dismissals and invalidate the cache only after the changes are saved.
+            for id in moved {
+                self.clear_dismissals(id);
             }
             self.due_cache = None;
         }
@@ -107,13 +143,14 @@ impl Store {
     pub(super) fn invitation_in(&self, id: Id, day: Date, zone: Zone) -> Option<String> {
         let event = self.get(id)?;
         let twelve = self.settings.twelve_hour;
-        let start = DateTime {
-            date: day,
-            ..event.start
+        let (start, end) = occurrence_times_in(event, day, zone);
+        let offset_at = |instant| zone.offset_at(instant);
+        let start_ts = if event.recurrence.is_some() && event.zone().is_some() {
+            event.occurrence_instant(day, &offset_at)
+        } else {
+            let repeated = day == event.start.date && event.start_repeated;
+            zoned::instant_of(start, repeated, &offset_at)
         };
-        let end = event.end.add_days(event.start.date.days_until(day));
-        let repeated = day == event.start.date && event.start_repeated;
-        let start_ts = zoned::instant_of(start, repeated, &|instant| zone.offset_at(instant));
         let offset = zone.offset_at(start_ts);
         let mut text = format!(
             "{}\n{}, {} – {} ({})\n",
@@ -156,29 +193,21 @@ fn zone_label(zone: Zone, offset_minutes: i32) -> String {
     }
 }
 
-/// An imported event with every field Veil shows cut to size, and marked as someone else's.
-fn cleaned_import(mut event: Event) -> Event {
-    event.title = clean_line(&event.title, MAX_TITLE);
-    if event.title.is_empty() {
-        event.title = String::from("Untitled meeting");
+/// Compare organizer metadata to prevent accidental UID collisions across organizers.
+fn same_organizer(previous: &Event, incoming: &Event) -> bool {
+    match (&previous.organizer, &incoming.organizer) {
+        (None, None) => true,
+        (Some(a), Some(b)) if a.email.is_empty() && b.email.is_empty() => a.name == b.name,
+        (Some(a), Some(b)) => a.email.eq_ignore_ascii_case(&b.email),
+        _ => false,
     }
-    event.description = clean_notes(&event.description);
-    event.location = clean_line(&event.location, MAX_TITLE);
-    // Checked by the caller: at most MAX_UID characters and no control characters.
-    event.uid = event.uid.trim().to_owned();
-    event.attendees.truncate(MAX_PEOPLE);
-    for person in &mut event.attendees {
-        person.address.name = clean_line(&person.address.name, veil_call::app_msg::MAX_NAME_CHARS);
-        person.address.email = clean_line(&person.address.email, 254);
+}
+
+pub(super) fn occurrence_times_in(event: &Event, day: Date, here: Zone) -> (DateTime, DateTime) {
+    if event.recurrence.is_some() && event.zone().is_some() {
+        event.occurrence_times(day, &|ts| here.offset_at(ts))
+    } else {
+        let days = event.start.date.days_until(day);
+        (event.start.add_days(days), event.end.add_days(days))
     }
-    if let Some(host) = &mut event.organizer {
-        host.name = clean_line(&host.name, veil_call::app_msg::MAX_NAME_CHARS);
-        host.email = clean_line(&host.email, 254);
-    }
-    if event.start.minutes_until(event.end) > MAX_MINUTES * 14 {
-        event.end = event.start.add_minutes(MAX_MINUTES * 14);
-    }
-    event.reminder_minutes = event.reminder_minutes.filter(|m| *m <= MAX_REMINDER);
-    event.imported = String::from("ics");
-    event
 }

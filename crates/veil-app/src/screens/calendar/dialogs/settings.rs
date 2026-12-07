@@ -27,7 +27,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     ui,
                     "calendar-work-start",
                     &mut draft.work_start,
-                    0..=23,
+                    0..=draft.work_end - 1,
                     draft.twelve_hour,
                 );
                 ui.label("to");
@@ -35,7 +35,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     ui,
                     "calendar-work-end",
                     &mut draft.work_end,
-                    1..=24,
+                    draft.work_start + 1..=24,
                     draft.twelve_hour,
                 );
             });
@@ -134,7 +134,13 @@ fn hour_combo(
     hours: std::ops::RangeInclusive<u8>,
     twelve: bool,
 ) {
-    let label = |h: u8| mailcraft_time::time_short(h % 24, 0, twelve);
+    let label = |h| {
+        if h == 24 {
+            String::from("24:00")
+        } else {
+            mailcraft_time::time_short(h, 0, twelve)
+        }
+    };
     egui::ComboBox::from_id_salt(id)
         .selected_text(label(*value))
         .show_ui(ui, |ui| {

@@ -3,16 +3,15 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
-use mailcraft_time::DateTime;
+use mailcraft_model::Id;
+use mailcraft_time::{Date, DateTime};
 
 use super::{T, begin, go_to, mix, open_details};
 use crate::app::{Screen, VeilApp};
-use crate::calendar::{self, Due, Shown};
+use crate::calendar::{self, Due};
 use crate::icons::Icon;
 use crate::theme;
 use crate::widgets::{self, Tone};
-
-const SOON_MINUTES: i64 = 5;
 
 pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32) {
     if !matches!(app.screen, Screen::Home) {
@@ -20,16 +19,22 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
     }
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let now = calendar::local_now();
-    let meetings = app.calendar.upcoming_today(now, 3);
-    let soon = meetings.first().and_then(|first| {
-        app.calendar.due(now).into_iter().find(|due| {
-            (due.id, due.day) == (first.event.id, first.at.day)
-                && (0..SOON_MINUTES).contains(&due.minutes)
-        })
-    });
+    let due = app.calendar.due(now).into_iter().next();
+    let mut selected = None;
     ui.add_space(8.0);
     ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.set_width(width);
+        if let Some(due) = &due {
+            capsule(app, ui, now, due);
+            if !matches!(app.screen, Screen::Home) {
+                return;
+            }
+        }
+        let meetings = app.calendar.upcoming_today(now).filter(|meeting| {
+            due.as_ref()
+                .is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
+        });
+        let meetings: Vec<_> = meetings.take(3 - usize::from(due.is_some())).collect();
         ui.horizontal(|ui| {
             if !meetings.is_empty() {
                 ui.label(RichText::new("Today").small().color(T.dim));
@@ -41,44 +46,44 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
                 }
             });
         });
-        for (index, shown) in meetings.iter().enumerate() {
-            if let Some(due) = soon.as_ref().filter(|_| index == 0) {
-                home_capsule(app, ui, now, shown, due);
-            } else {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        vec2(65.0, 22.0),
-                        egui::Label::new(
-                            RichText::new(
-                                shown.at.start.time_short(app.calendar.settings.twelve_hour),
-                            )
+        for shown in meetings {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    vec2(65.0, 22.0),
+                    egui::Label::new(
+                        RichText::new(shown.at.start.time_short(app.calendar.settings.twelve_hour))
                             .color(T.dim),
-                        ),
-                    );
-                    let title = egui::Button::new(RichText::new(&shown.event.title).color(T.text))
-                        .frame(false)
-                        .truncate();
-                    if ui.add(title).on_hover_text(&shown.event.title).clicked() {
-                        open_from_home(app, shown);
-                    }
-                });
-            }
+                    ),
+                );
+                let title = egui::Button::new(RichText::new(&shown.event.title).color(T.text))
+                    .frame(false)
+                    .truncate();
+                if ui.add(title).on_hover_text(&shown.event.title).clicked() {
+                    selected = Some((shown.event.id, shown.at.day, shown.at.start.date));
+                }
+            });
         }
     });
+    if let Some((id, day, date)) = selected {
+        open_meeting(app, id, day, date);
+    }
 }
 
-fn open_from_home(app: &mut VeilApp, shown: &Shown) {
+fn open_meeting(app: &mut VeilApp, id: Id, day: Date, date: Date) {
     app.nearby.stop();
-    go_to(
-        &mut app.calendar_view,
-        shown.at.start.date,
-        &app.calendar.settings,
-    );
-    open_details(app, shown.event.id, shown.at.day);
+    go_to(&mut app.calendar_view, date, &app.calendar.settings);
+    open_details(app, id, day);
     app.screen = Screen::Calendar;
 }
 
-fn home_capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime, shown: &Shown, due: &Due) {
+pub(super) fn calendar_capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime) -> Option<Due> {
+    ui.ctx().request_repaint_after(Duration::from_secs(15));
+    let due = app.calendar.due(now).into_iter().next()?;
+    capsule(app, ui, now, &due);
+    Some(due)
+}
+
+fn capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime, due: &Due) {
     egui::Frame::new()
         .fill(mix(T.surface, T.accent, 0.20))
         .corner_radius(18)
@@ -93,7 +98,7 @@ fn home_capsule(app: &mut VeilApp, ui: &mut Ui, now: DateTime, shown: &Shown, du
                     if due.hosting {
                         begin(app, due.id, due.day, None);
                     } else {
-                        open_from_home(app, shown);
+                        open_meeting(app, due.id, due.day, due.start.date);
                     }
                 }
                 let when = countdown(due, now);
@@ -115,12 +120,8 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
     }
     let now = calendar::local_now();
     // Starting a scheduled call dismisses its own reminder in `begin`.
-    let Some(due) = app
-        .calendar
-        .due(now)
-        .into_iter()
-        .find(|due| (0..SOON_MINUTES).contains(&due.minutes))
-    else {
+    ui.ctx().request_repaint_after(Duration::from_secs(15));
+    let Some(due) = app.calendar.due(now).into_iter().next() else {
         return;
     };
     let width = ui.available_width().min(245.0);
@@ -143,7 +144,9 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
 
 fn countdown(due: &Due, now: DateTime) -> String {
     let seconds = due.start.civil_seconds() - now.civil_seconds();
-    if seconds <= 0 {
+    if seconds > 24 * 60 * 60 {
+        format!("in {} days", (seconds + 86_399) / 86_400)
+    } else if seconds <= 0 {
         String::from("Starting now")
     } else {
         let minutes = (seconds + 59) / 60;

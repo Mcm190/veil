@@ -796,7 +796,9 @@ mod tests {
         let again = Store::open(Some(dir.clone()));
         assert_eq!(again.saved, store.saved);
         assert!(again.problem.is_none());
-        assert!(!dir.join(format!("{FILE}.new")).exists());
+        assert!(std::fs::read_dir(&dir).unwrap().all(|entry| {
+            !crate::json_file::is_stage_name(FILE, &entry.unwrap().file_name().to_string_lossy())
+        }));
         let _ = fs::remove_dir_all(&dir);
     }
 

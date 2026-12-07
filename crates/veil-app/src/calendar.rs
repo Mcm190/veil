@@ -39,8 +39,13 @@ mod store;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod review_tests;
+
 const FILE: &str = "calendar.json";
-/// Room for [`MAX_EVENTS`] meetings with notes.
+const FILE_FORMAT_VERSION: u32 = 1;
+/// Maximum serialized size, independent of the meeting count limit.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// Most meetings kept.
 pub const MAX_EVENTS: usize = 2000;
@@ -54,6 +59,8 @@ pub const MAX_NOTES: usize = 4000;
 pub const MAX_PEOPLE: usize = 50;
 /// Longest meeting, in minutes: a full day.
 pub const MAX_MINUTES: i64 = 24 * 60;
+/// Imported meetings may span up to two weeks.
+const MAX_IMPORTED_MINUTES: i64 = 14 * MAX_MINUTES;
 /// How long a meeting may be offered as starting after it began, in minutes.
 const LATE: i64 = 10;
 /// MailCraft's time scales: the minutes one row of the hours stands for.
@@ -134,14 +141,20 @@ impl Settings {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct CalendarFile {
+    #[serde(default = "calendar_format_version")]
+    format_version: u32,
     settings: Settings,
     events: Vec<Event>,
 }
 
+fn calendar_format_version() -> u32 {
+    FILE_FORMAT_VERSION
+}
+
 /// One occurrence of a meeting in a range, with the meeting it is of.
 #[derive(Clone, Debug)]
-pub struct Shown {
-    pub event: Event,
+pub struct Shown<'a> {
+    pub event: &'a Event,
     pub at: Occurrence,
 }
 
@@ -152,8 +165,6 @@ pub struct Due {
     pub day: Date,
     pub title: String,
     pub start: DateTime,
-    /// Minutes until it starts; zero or less once it has.
-    pub minutes: i64,
     pub hosting: bool,
 }
 
@@ -168,7 +179,7 @@ pub struct Imported {
 }
 
 pub struct Store {
-    /// Set when an unreadable file could not be set aside: nothing is saved over it.
+    /// Set when saving could overwrite calendar data we did not load or preserve.
     blocked: Option<String>,
     dir: Option<PathBuf>,
     pub settings: Settings,
@@ -178,6 +189,11 @@ pub struct Store {
     /// Reminders dismissed this run, by meeting and day.
     dismissed: HashSet<(Id, Date)>,
     due_cache: Option<reminders::DueCache>,
+}
+
+/// The displayed dates and times of the selected occurrence.
+pub fn occurrence_times(event: &Event, day: Date) -> (DateTime, DateTime) {
+    sharing::occurrence_times_in(event, day, zone())
 }
 
 /// The system's zone now, MailCraft's way (named when the system names it).
@@ -201,57 +217,60 @@ fn trim_chars(text: &str, max: usize) -> String {
 
 /// `title` without control characters, cut to `max` characters: what any field keeps.
 fn clean_line(text: &str, max: usize) -> String {
-    trim_chars(
-        &text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect::<String>(),
-        max,
-    )
+    redact_text(text, max, false)
 }
 
 fn clean_notes(text: &str) -> String {
-    let kept: String = text
+    redact_text(text, MAX_NOTES, true)
+}
+
+fn redact_text(text: &str, max: usize, multiline: bool) -> String {
+    let normalized: String = text
+        .trim()
         .chars()
+        .take(max)
         .map(|c| {
-            if c != '\n' && c.is_control() && c.is_whitespace() {
+            if (c.is_control() && !(multiline && c == '\n')) || matches!(c, '\u{200b}' | '\u{feff}')
+            {
                 ' '
             } else {
                 c
             }
         })
-        .filter(|c| *c == '\n' || !c.is_control())
         .collect();
-    // Cut before and after: the replacement is longer than a short link.
-    trim_chars(&without_invites(&trim_chars(&kept, MAX_NOTES)), MAX_NOTES)
+    trim_chars(&without_invites(&normalized), max)
 }
 
-/// `text` with every word that starts `veil:` (any case), which is how every Veil invite
-/// starts, replaced by [`INVITE_REMOVED`]. Other links stay.
+/// Replace Veil URI payloads while preserving surrounding prose and punctuation.
 fn without_invites(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for token in text.split_inclusive(char::is_whitespace) {
-        let word = token.trim_end_matches(char::is_whitespace);
-        let Some((before_colon, _)) = word.split_once(':') else {
-            out.push_str(token);
-            continue;
-        };
-        // Check the first scheme, allowing wrappers and Markdown link destinations.
-        let scheme = before_colon
-            .rsplit(['(', '<', '[', '{', '"', '\'', '`', '*', '“', '‘'])
-            .next()
-            .unwrap_or_default();
-        if !scheme.eq_ignore_ascii_case("veil") {
-            out.push_str(token);
+    let lower = text.to_ascii_lowercase();
+    let mut copied = 0;
+    for (start, prefix) in lower.match_indices("veil:") {
+        let before = &text[..start];
+        if start < copied || before.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
             continue;
         }
-        let suffix = word.trim_end_matches([
-            ')', '>', ']', '}', '"', '\'', '`', '*', '”', '’', '.', ',', ';', '!', '?',
-        ]);
-        out.push_str(&word[..before_colon.len() - scheme.len()]);
-        out.push_str(INVITE_REMOVED);
-        out.push_str(&token[suffix.len()..]);
+        let token_prefix = lower[..start]
+            .rsplit(|c: char| c.is_whitespace() || "(<[".contains(c))
+            .next()
+            .unwrap_or_default();
+        if token_prefix.ends_with('/')
+            && (token_prefix.starts_with("https://") || token_prefix.starts_with("http://"))
+        {
+            continue;
+        }
+        let payload = start + prefix.len();
+        let end = text[payload..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '~' | '/')))
+            .map_or(text.len(), |n| payload + n);
+        if end > payload {
+            out.push_str(&text[copied..start]);
+            out.push_str(INVITE_REMOVED);
+            copied = end;
+        }
     }
+    out.push_str(&text[copied..]);
     out
 }
 

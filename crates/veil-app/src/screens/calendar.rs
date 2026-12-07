@@ -14,7 +14,7 @@
 //!   theme in MailCraft's roles (surface, off hours, today, border, accent).
 //! - Bounded work per frame: at most 200 blocks are laid out in a day.
 
-use eframe::egui::{self, Color32, FontId, Painter, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use mailcraft_model::Id;
 use mailcraft_time::Date;
 use veil_security::short_invite::InviteLink;
@@ -146,6 +146,14 @@ fn regular(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
+fn calendar_button(ui: &Ui, rect: Rect, id: egui::Id, label: &str) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+    });
+    response
+}
+
 /// The days the grid shows for `view`: one, the working days of the week, or all seven.
 fn days_in_view(date: Date, days: Days, settings: &Settings) -> Vec<Date> {
     let first = date.start_of_week(settings.week_start);
@@ -187,7 +195,17 @@ pub fn show(app: &mut VeilApp, ui: &mut Ui) {
                 return;
             };
             let shown = app.calendar.between(from, to);
-            grid::show(app, ui, &days, &shown);
+            match grid::show(
+                &mut app.calendar_view,
+                &app.calendar.settings,
+                ui,
+                &days,
+                &shown,
+            ) {
+                Some(grid::Selection::Meeting(id, day)) => open_details(app, id, day),
+                Some(grid::Selection::Slot(start)) => dialogs::open_editor(app, start),
+                None => {}
+            }
         });
     dialogs::show(app, ui.ctx());
 }

@@ -1,7 +1,6 @@
 //! Review, start, join or share the selected occurrence.
 
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, TextEdit};
-use mailcraft_time::DateTime;
 
 use super::{editor::edit, field_label, reminder_label};
 use crate::app::VeilApp;
@@ -21,11 +20,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         return;
     };
     let twelve = app.calendar.settings.twelve_hour;
-    let start = DateTime {
-        date: day,
-        ..event.start
-    };
-    let end = event.end.add_days(event.start.date.days_until(day));
+    let (start, end) = calendar::occurrence_times(&event, day);
     let hosting = calendar::hosting(&event);
     #[derive(PartialEq)]
     enum Act {

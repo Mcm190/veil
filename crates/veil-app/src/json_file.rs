@@ -13,27 +13,51 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+
+pub(crate) enum LoadError {
+    Io(std::io::Error),
+    Invalid(String),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => error.fmt(f),
+            Self::Invalid(error) => error.fmt(f),
+        }
+    }
+}
 
 /// Reads `dir/name`. `Ok(None)` when there is no file yet.
 pub fn load<T: DeserializeOwned>(dir: &Path, name: &str, max: u64) -> Result<Option<T>, String> {
+    load_checked(dir, name, max).map_err(|e| e.to_string())
+}
+
+pub(crate) fn load_checked<T: DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+    max: u64,
+) -> Result<Option<T>, LoadError> {
     let file = match fs::File::open(dir.join(name)) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(LoadError::Io(e)),
     };
-    let mut text = String::new();
-    file.take(max + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    if text.len() as u64 > max {
-        return Err(String::from("the file is too large"));
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(LoadError::Io)?;
+    if bytes.len() as u64 > max {
+        return Err(LoadError::Invalid(String::from("the file is too large")));
     }
-    serde_json::from_str(&text)
+    serde_json::from_slice(&bytes)
         .map(Some)
-        .map_err(|e| format!("not valid settings: {e}"))
+        .map_err(|e| LoadError::Invalid(format!("not valid settings: {e}")))
 }
 
 /// Writes `value` to `dir/name`, creating `dir` if needed.
@@ -51,30 +75,21 @@ pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
 
 /// Writes to an explicit path whose parent already exists, such as a chosen export path.
 pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut name = path
+    let name = path
         .file_name()
-        .ok_or_else(|| String::from("No file name was selected."))?
-        .to_os_string();
-    name.push(format!(".{}", std::process::id()));
-    let (temp, mut file) = (0..100)
-        .find_map(|attempt| {
-            let mut candidate = name.clone();
-            if attempt > 0 {
-                candidate.push(format!(".{attempt}"));
-            }
-            candidate.push(".new");
-            let temp = path.with_file_name(candidate);
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp)
-            {
-                Ok(file) => Some(Ok((temp, file))),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => None,
-                Err(e) => Some(Err(e.to_string())),
-            }
-        })
-        .unwrap_or_else(|| Err(String::from("No staging file name is available.")))?;
+        .ok_or_else(|| String::from("No file name was selected."))?;
+    let prefix = stage_prefix(name);
+    clean_stale_stages(path, &prefix);
+
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+    let staging_name = format!("{prefix}{:032x}.new", u128::from_ne_bytes(nonce));
+    let temp = path.with_file_name(staging_name);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
     let written = file
         .write_all(bytes)
         // On disk before the rename, so a crash never leaves the name on an empty file.
@@ -85,6 +100,67 @@ pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err(e.to_string());
     }
     Ok(())
+}
+
+// Leave recent stages alone. A unique name is never reused, so even a writer suspended
+// past this grace period would fail its rename instead of publishing another writer's bytes.
+const STAGE_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+fn stage_prefix(name: &std::ffi::OsStr) -> String {
+    let digest = Sha256::digest(name.as_encoded_bytes());
+    let mut key = [0; 16];
+    key.copy_from_slice(&digest[..16]);
+    format!(".veil-stage-{:032x}-", u128::from_be_bytes(key))
+}
+
+fn clean_stale_stages(path: &Path, prefix: &str) {
+    let name = path.file_name().and_then(std::ffi::OsStr::to_str);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|entry| matches_stage_name(name, prefix, entry))
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age >= STAGE_GRACE))
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn is_stage_name(destination: &str, name: &str) -> bool {
+    matches_stage_name(Some(destination), &stage_prefix(destination.as_ref()), name)
+}
+
+fn matches_stage_name(destination: Option<&str>, prefix: &str, name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".new") else {
+        return false;
+    };
+    if let Some(nonce) = stem.strip_prefix(prefix) {
+        return nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    // Older builds used a PID, optionally followed by a numbered attempt.
+    let Some(suffix) = destination
+        .and_then(|name| stem.strip_prefix(name))
+        .and_then(|suffix| suffix.strip_prefix('.'))
+    else {
+        return false;
+    };
+    let (pid, attempt) = suffix.split_once('.').unwrap_or((suffix, "0"));
+    pid.bytes().all(|b| b.is_ascii_digit())
+        && pid.parse::<u32>().is_ok_and(|pid| pid > 0)
+        && attempt.bytes().all(|b| b.is_ascii_digit())
+        && attempt.parse::<u8>().is_ok_and(|n| n < 100)
 }
 
 #[cfg(test)]
@@ -125,6 +201,31 @@ mod tests {
             2,
             "only the destination and existing sibling remain"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_reaps_only_old_stages_for_its_destination() {
+        use std::fs::FileTimes;
+        use std::time::SystemTime;
+
+        let dir = std::env::temp_dir().join(format!("veil-stale-stage-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let prefix = stage_prefix("x.json".as_ref());
+        let old = dir.join(format!("{prefix}0123456789abcdef0123456789abcdef.new"));
+        let other = dir.join("other.json.12.new");
+        let recent = dir.join("x.json.42.new");
+        for path in [&old, &other] {
+            let file = fs::File::create(path).unwrap();
+            let modified = SystemTime::now() - STAGE_GRACE - Duration::from_secs(60);
+            file.set_times(FileTimes::new().set_modified(modified))
+                .unwrap();
+        }
+        fs::write(&recent, b"active").unwrap();
+        write_bytes(&dir, "x.json", b"published").unwrap();
+        assert!(!old.exists());
+        assert!(other.exists());
+        assert_eq!(fs::read(recent).unwrap(), b"active");
         let _ = fs::remove_dir_all(&dir);
     }
 

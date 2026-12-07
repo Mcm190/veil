@@ -1,13 +1,14 @@
 //! The calendar sidebar, with the month navigator and upcoming meetings.
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use mailcraft_time::{Date, Weekday};
+use mailcraft_time::{DateTime, Weekday};
 
 use super::{
-    T, blocks::colour_of, chevron, clipped, days_in_view, go_to, mix, open_details, regular,
+    T, blocks::colour_of, calendar_button, chevron, clipped, days_in_view, go_to, mix,
+    open_details, regular, reminder,
 };
 use crate::app::VeilApp;
-use crate::calendar::{self, Shown};
+use crate::calendar::{self, Due};
 use crate::icons::Icon;
 use crate::theme::{self, GAP, MUTED};
 use crate::widgets::{Tone, pill};
@@ -32,7 +33,6 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
         )
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = GAP;
-            date_navigator(app, ui);
             if pill(
                 ui,
                 Some(Icon::Settings),
@@ -46,6 +46,9 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
                 app.calendar_view.dialog_notice = None;
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
+                date_navigator(app, ui);
+                let now = calendar::local_now();
+                let due = reminder::calendar_capsule(app, ui, now);
                 for text in [&app.calendar_view.notice, &app.calendar.problem]
                     .into_iter()
                     .flatten()
@@ -53,7 +56,7 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
                     ui.label(RichText::new(text).small().color(MUTED));
                 }
                 ui.label(RichText::new("Coming up").font(theme::bold(14.0)));
-                upcoming(app, ui);
+                upcoming(app, ui, now, due.as_ref());
             });
         });
 }
@@ -92,8 +95,8 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
             pos2(title.max.x - 12.0 - i as f32 * 26.0, title.center().y),
             vec2(24.0, 24.0),
         );
-        let resp = ui.interact(r, ui.scope_id().with(("mini-step", by)), Sense::click());
-        if resp.hovered() {
+        let resp = calendar_button(ui, r, ui.scope_id().with(("mini-step", by)), tip);
+        if resp.hovered() || resp.has_focus() {
             ui.painter().rect_filled(r, 4.0, T.hover);
         }
         chevron(ui.painter(), r.center(), by > 0, T.dim);
@@ -104,12 +107,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
 
     let first_day = month.start_of_week(settings.week_start);
     let last_day = first_day.add_days(41);
-    let busy: Vec<Date> = app
-        .calendar
-        .between(first_day, last_day)
-        .into_iter()
-        .map(|s| s.at.start.date)
-        .collect();
+    let busy = app.calendar.days_with_meetings(first_day, last_day);
 
     let (head, _) = ui.allocate_exact_size(vec2(width, MINI_HEAD_H), Sense::hover());
     for i in 0..7u8 {
@@ -155,16 +153,17 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
                 pos2(x0 + col as f32 * cell_w, top),
                 vec2(cell_w, MINI_ROW_H),
             );
-            let resp = ui.interact(
+            let resp = calendar_button(
+                ui,
                 cell,
                 ui.scope_id().with(("mini-day", row, col)),
-                Sense::click(),
+                &day.long(),
             );
             let radius = (MINI_ROW_H / 2.0 - 1.0).min(cell_w / 2.0);
             let is_today = day == today;
             if is_today {
                 painter.circle_filled(cell.center(), radius, T.accent);
-            } else if resp.hovered() {
+            } else if resp.hovered() || resp.has_focus() {
                 painter.circle_filled(cell.center(), radius, T.hover);
             }
             let outside = day.month != month.month || day.year != month.year;
@@ -187,6 +186,9 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
                 font,
                 ink,
             );
+            if resp.has_focus() {
+                painter.circle_stroke(cell.center(), radius, Stroke::new(1.0, T.accent_text));
+            }
             if resp.clicked() {
                 selected = Some(day);
             }
@@ -215,17 +217,18 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
 }
 
 /// The next meetings, soonest first, each a line you can click to open it.
-fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
-    let now = calendar::local_now();
+fn upcoming(app: &mut VeilApp, ui: &mut Ui, now: DateTime, due: Option<&Due>) {
     let twelve = app.calendar.settings.twelve_hour;
-    let soon: Vec<Shown> = app
+    let soon: Vec<_> = app
         .calendar
         .between(now.date, now.date.add_days(UPCOMING_DAYS))
         .into_iter()
-        .filter(|s| s.at.end > now)
+        .filter(|s| {
+            s.at.end > now && due.is_none_or(|due| (due.id, due.day) != (s.event.id, s.at.day))
+        })
         .take(UPCOMING)
         .collect();
-    if soon.is_empty() {
+    if soon.is_empty() && due.is_none() {
         ui.label(
             RichText::new("Nothing planned in the next two weeks.")
                 .small()
@@ -234,13 +237,14 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
         return;
     }
     let width = ui.available_width();
+    let mut selected = None;
     for shown in soon {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
         let painter = ui.painter();
-        if resp.hovered() {
+        if resp.hovered() || resp.has_focus() {
             painter.rect_filled(rect, 6.0, T.hover);
         }
-        let colour = colour_of(&shown.event);
+        let colour = colour_of(shown.event);
         painter.rect_filled(
             Rect::from_min_size(rect.min + vec2(4.0, 6.0), vec2(3.0, 28.0)),
             2.0,
@@ -256,6 +260,10 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
                 shown.at.start.time_short(twelve)
             )
         };
+        let label = format!("{}, {when}", shown.event.title);
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
+        });
         clipped(
             painter,
             pos2(rect.min.x + 14.0, rect.min.y + 13.0),
@@ -276,12 +284,11 @@ fn upcoming(app: &mut VeilApp, ui: &mut Ui) {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            open_details(app, shown.event.id, shown.at.day);
-            go_to(
-                &mut app.calendar_view,
-                shown.at.start.date,
-                &app.calendar.settings,
-            );
+            selected = Some((shown.event.id, shown.at.day, shown.at.start.date));
         }
+    }
+    if let Some((id, day, date)) = selected {
+        open_details(app, id, day);
+        go_to(&mut app.calendar_view, date, &app.calendar.settings);
     }
 }

@@ -10,7 +10,7 @@ use veil_media::pick::{self, Outcome};
 
 use super::View;
 
-pub(super) const IMPORT_OWNER: pick::Owner = "calendar-import";
+const IMPORT_OWNER: pick::Owner = "calendar-import";
 const EXPORT_OWNER: pick::Owner = "calendar-export";
 const ICS_KIND: &str = "Calendar (.ics)";
 const ICS_PATTERN: &str = "*.ics";
@@ -43,7 +43,18 @@ pub(super) fn file_name(title: &str) -> String {
         .collect();
     let stem = stem.trim();
     let named = stem.chars().any(char::is_alphanumeric);
-    format!("{}.ics", if named { stem } else { "Meeting" })
+    let upper = stem.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || upper
+            .strip_prefix("COM")
+            .or_else(|| upper.strip_prefix("LPT"))
+            .is_some_and(|port| {
+                matches!(
+                    port,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            });
+    format!("{}.ics", if named && !reserved { stem } else { "Meeting" })
 }
 
 pub(super) fn save_ics(
@@ -123,6 +134,21 @@ pub(super) fn poll_export(view: &mut View, ctx: &egui::Context) {
     }
 }
 
+pub(super) fn start_import(view: &mut View) {
+    if pick::start(
+        IMPORT_OWNER,
+        "Import a meeting",
+        ICS_KIND,
+        ICS_PATTERN,
+        crate::calendar::MAX_ICS,
+    ) {
+        view.importing = true;
+        view.notice = None;
+    } else {
+        view.notice = Some(String::from("Finish the open file dialog first."));
+    }
+}
+
 pub(super) fn poll_import(app: &mut VeilApp, ctx: &egui::Context) {
     if !app.calendar_view.importing {
         return;
@@ -136,7 +162,7 @@ pub(super) fn poll_import(app: &mut VeilApp, ctx: &egui::Context) {
         Outcome::Picked(picked) => Some(match app.calendar.import(&picked.bytes) {
             Ok(report) => {
                 let mut text = match (report.added, report.updated) {
-                    (0, 0) => String::from("Nothing new: those meetings are yours already."),
+                    (0, 0) => String::from("No meetings added or updated."),
                     (added, 0) => format!(
                         "Added {added} meeting{}.",
                         if added == 1 { "" } else { "s" }

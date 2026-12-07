@@ -173,15 +173,16 @@ fn open(title: &'static str, _kind: &'static str, _pattern: &'static str, max: u
 }
 
 #[cfg(target_os = "macos")]
-fn save(title: &'static str, _kind: &'static str, _pattern: &'static str, suggested: String) {
-    crate::ffi::macos::save_file(title, suggested, |path| finish(save_path(path)));
+fn save(title: &'static str, _kind: &'static str, pattern: &'static str, suggested: String) {
+    crate::ffi::macos::save_file(title, pattern, suggested, |path| finish(save_path(path)));
 }
 
 #[cfg(target_os = "linux")]
 fn open(title: &'static str, kind: &'static str, pattern: &'static str, max: usize) {
     spawn(move || match portal(title, kind, pattern, None) {
         Ok(path) => from_path(path, max),
-        Err(()) => Outcome::Failed(String::from(
+        Err(PortalError::NonLocal) => Outcome::Cancelled,
+        Err(PortalError::Request) => Outcome::Failed(String::from(
             "The file chooser could not open. Is xdg-desktop-portal installed?",
         )),
     });
@@ -192,7 +193,10 @@ fn save(title: &'static str, kind: &'static str, pattern: &'static str, suggeste
     spawn(
         move || match portal(title, kind, pattern, Some(&suggested)) {
             Ok(path) => save_path(path),
-            Err(()) => Outcome::Failed(String::from(
+            Err(PortalError::NonLocal) => {
+                Outcome::Failed(String::from("Choose a local folder to save the file."))
+            }
+            Err(PortalError::Request) => Outcome::Failed(String::from(
                 "The save dialog could not open. Is xdg-desktop-portal installed?",
             )),
         },
@@ -244,6 +248,12 @@ fn spawn(work: impl FnOnce() -> Outcome + Send + 'static) {
     }
 }
 
+#[cfg(target_os = "linux")]
+enum PortalError {
+    Request,
+    NonLocal,
+}
+
 /// The desktop portal's file chooser. `Ok(None)` when cancelled.
 #[cfg(target_os = "linux")]
 fn portal(
@@ -251,7 +261,7 @@ fn portal(
     kind: &str,
     pattern: &str,
     suggested: Option<&str>,
-) -> Result<Option<PathBuf>, ()> {
+) -> Result<Option<PathBuf>, PortalError> {
     use ashpd::desktop::ResponseError;
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
     pollster::block_on(async {
@@ -274,16 +284,16 @@ fn portal(
                 .send()
                 .await
         }
-        .map_err(|_| ())?;
+        .map_err(|_| PortalError::Request)?;
         match request.response() {
             Ok(files) => files
                 .uris()
                 .first()
                 .and_then(|uri| file_path(uri.as_str()))
                 .map(Some)
-                .ok_or(()),
+                .ok_or(PortalError::NonLocal),
             Err(ashpd::Error::Response(ResponseError::Cancelled)) => Ok(None),
-            Err(_) => Err(()),
+            Err(_) => Err(PortalError::Request),
         }
     })
 }

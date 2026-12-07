@@ -50,7 +50,7 @@ pub(super) fn pack_columns(spans: &[(i64, i64)]) -> Vec<(usize, usize)> {
 }
 
 /// The minutes of `day` that an occurrence covers, clipped to the day.
-pub(super) fn span_on(shown: &Shown, day: Date) -> Option<(i64, i64)> {
+pub(super) fn span_on(shown: &Shown<'_>, day: Date) -> Option<(i64, i64)> {
     let midnight = DateTime::at_midnight(day);
     let start = midnight.minutes_until(shown.at.start).max(0);
     let end = midnight
@@ -93,12 +93,12 @@ pub(super) fn next_start(
 pub(super) fn paint_block(
     painter: &Painter,
     rect: Rect,
-    item: &Shown,
+    item: &Shown<'_>,
     twelve: bool,
     hovered: bool,
     past: bool,
 ) {
-    let colour = colour_of(&item.event);
+    let colour = colour_of(item.event);
     let strength = if hovered { 0.42 } else { 0.32 } * if past { 0.55 } else { 1.0 };
     painter.rect_filled(rect, 3.0, mix(T.surface, colour, strength));
     let edge = Rect::from_min_max(
@@ -175,7 +175,7 @@ pub(super) fn paint_block(
     }
 }
 
-pub(super) fn tooltip(ui: &mut Ui, item: &Shown, twelve: bool) {
+pub(super) fn tooltip(ui: &mut Ui, item: &Shown<'_>, twelve: bool) {
     ui.label(RichText::new(&item.event.title).font(theme::bold(13.0)));
     ui.label(format!(
         "{}, {} – {}",
@@ -188,7 +188,7 @@ pub(super) fn tooltip(ui: &mut Ui, item: &Shown, twelve: bool) {
     {
         ui.label(RichText::new(format!("Host: {}", host.name)).color(MUTED));
     }
-    let people = calendar::people(&item.event);
+    let people = calendar::people(item.event);
     if !people.is_empty() {
         ui.label(RichText::new(format!("With: {}", people.join(", "))).color(MUTED));
     }

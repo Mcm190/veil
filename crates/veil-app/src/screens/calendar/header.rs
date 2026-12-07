@@ -5,7 +5,10 @@ use eframe::egui::{
 };
 use mailcraft_time::{Date, DateTime};
 
-use super::{Days, T, chevron, clipped, days_in_view, dialogs::open_editor, files, go_to, mix};
+use super::{
+    Days, T, calendar_button, chevron, clipped, days_in_view, dialogs::open_editor, files, go_to,
+    mix,
+};
 use crate::app::VeilApp;
 use crate::calendar;
 use crate::icons::Icon;
@@ -73,16 +76,8 @@ pub(super) fn page_tools(app: &mut VeilApp, ui: &mut Ui) -> bool {
                         let start = next_half_hour(calendar::local_now());
                         open_editor(app, start);
                     }
-                    if ui.link("Import .ics").clicked()
-                        && veil_media::pick::start(
-                            files::IMPORT_OWNER,
-                            "Import a meeting",
-                            "Calendar (.ics)",
-                            "*.ics",
-                            calendar::MAX_ICS,
-                        )
-                    {
-                        app.calendar_view.importing = true;
+                    if ui.link("Import .ics").clicked() {
+                        files::start_import(&mut app.calendar_view);
                     }
                 });
             });
@@ -103,15 +98,15 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
         .size()
         .x;
     let today_rect = Rect::from_min_size(pos2(r.min.x + 16.0, top), vec2(text_w + 26.0, height));
-    let resp = ui.interact(
-        today_rect,
-        ui.scope_id().with("calendar-today"),
-        Sense::click(),
-    );
+    let resp = calendar_button(ui, today_rect, ui.scope_id().with("calendar-today"), label);
     painter.rect(
         today_rect,
         4.0,
-        if resp.hovered() { T.hover } else { T.surface },
+        if resp.hovered() || resp.has_focus() {
+            T.hover
+        } else {
+            T.surface
+        },
         Stroke::new(1.0, mix(T.border, T.text, 0.25)),
         StrokeKind::Inside,
     );
@@ -128,14 +123,12 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
 
     let step = if view.days == Days::Day { 1 } else { 7 };
     let mut x = today_rect.max.x + 8.0;
-    for (forward, tip) in [(false, "Back"), (true, "Forward")] {
+    let period = if step == 1 { "day" } else { "week" };
+    for (forward, direction) in [(false, "Previous"), (true, "Next")] {
+        let tip = format!("{direction} {period}");
         let br = Rect::from_min_size(pos2(x, top), vec2(28.0, height));
-        let resp = ui.interact(
-            br,
-            ui.scope_id().with(("calendar-step", forward)),
-            Sense::click(),
-        );
-        if resp.hovered() {
+        let resp = calendar_button(ui, br, ui.scope_id().with(("calendar-step", forward)), &tip);
+        if resp.hovered() || resp.has_focus() {
             painter.rect_filled(br, 4.0, T.hover);
         }
         chevron(&painter, br.center(), forward, T.text);

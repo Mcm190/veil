@@ -16,6 +16,11 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   and its relay is private, or IPv6 while the guest has none, the guest is asked to have the host turn on
   UPnP or forward a port. The Allow guests advice, which only helps a Windows host, is no
   longer given to guests.
+- **A host on a VPN is told why guests cannot reach them** (#186). When the computer's
+  traffic leaves through a full-tunnel VPN, a port on the home router can never let guests
+  in, because replies go out through the VPN. Veil now spots this from the routing table on
+  Windows, Linux and macOS, asks the router for nothing, and the Way in warning says to turn
+  the VPN off while hosting or use a public veil-node. Not yet tried with real VPNs.
 - **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
   can often be fixed by a restart or a firmware update.
 

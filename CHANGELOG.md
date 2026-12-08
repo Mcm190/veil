@@ -18,9 +18,10 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   longer given to guests.
 - **Linux and macOS hosts are told when their firewall may block guests** (#186). Before you
   host, Veil reads ufw or firewalld on Linux and the Application Firewall on macOS, read only.
-  The pre-join screen then says "Your firewall may block guests", "Your Mac blocks all
-  incoming calls", "Your Mac's firewall blocks Veil" or "Allow Veil when your Mac asks", with
-  the exact command or setting in the tooltip. Veil changes nothing and never runs `sudo`.
+  The pre-join screen then says "Your firewall may block guests" (or "blocks", when Veil can
+  read ufw's rules), "Your Mac blocks all incoming calls" or "Your Mac's firewall blocks Veil",
+  with what to change in the tooltip and, on Linux, a Copy command button. Veil changes
+  nothing and never runs `sudo`. No check runs when a rendezvous is set in Settings.
 - **macOS asks for Local Network access with a reason.** Veil.app now says why it talks to
   your router and to people on your network, which macOS 15 and later require.
 - **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer

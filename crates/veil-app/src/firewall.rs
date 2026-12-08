@@ -139,6 +139,15 @@ impl Firewall {
         });
     }
 
+    /// Drops a finished check's answer, so a warning from an earlier check is not shown when
+    /// no check applies. A check or change still running keeps going.
+    pub fn forget(&self) {
+        let mut state = lock(&self.state);
+        if !matches!(*state, State::Checking | State::Asking) {
+            *state = State::Unknown;
+        }
+    }
+
     fn start(&self, next: State) -> bool {
         let mut state = lock(&self.state);
         if matches!(*state, State::Checking | State::Asking) {

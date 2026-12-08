@@ -450,12 +450,15 @@ Rules, "Veil") at any time. The code is `crates/veil-app/src/firewall.rs`.
 Before 22/11/2026 the MSI and the button covered Private and Public together.
 
 On Linux and macOS, before you host, Veil reads the firewall too, read only and without
-administrator rights. On Linux it reads `/etc/ufw/ufw.conf` and `/etc/default/ufw`, and runs
-`firewall-cmd --state` and `firewall-cmd --list-all` when firewalld is installed. On macOS it
-runs `/usr/libexec/ApplicationFirewall/socketfilterfw` with `--getglobalstate`,
-`--getblockall` and `--getappblocked` for Veil's own path. If guests may be blocked, the
-pre-join screen says so, and its tooltip gives the command or setting that lets them in. Veil
-changes nothing there itself and never runs `sudo`. The code is
+administrator rights. On Linux it reads `/etc/ufw/ufw.conf` and `/etc/default/ufw`, and
+`/etc/ufw/user.rules` where your system lets anyone read it. If ufw is not dropping calls, it
+runs `firewall-cmd --state` and `firewall-cmd --list-all` when `firewall-cmd` is in `/usr/bin`
+or `/bin`. On macOS it runs `/usr/libexec/ApplicationFirewall/socketfilterfw` with
+`--getglobalstate`, `--getblockall` and `--getappblocked` for Veil's own path. If guests may be
+blocked, the pre-join screen says so, its tooltip says what to change, and on Linux a "Copy
+command" button copies the command that allows Veil's ports. Veil changes nothing there itself
+and never runs `sudo`. With a rendezvous set in Settings > Connection, no check runs on any
+system: every connection then starts from your side. The code is
 `crates/veil-app/src/firewall/posix.rs`.
 
 **Your router.** Off until you say yes: Veil asks once, before the first call you host, and
@@ -479,8 +482,8 @@ Settings. Each pinhole lasts as long as the call and is removed when it ends. Wi
 opening on, the router's own firewall decides whether IPv6 guests get through. To find the default gateway,
 Veil reads `/proc/net/route` on Linux and runs `route print` on Windows or `route get` on
 macOS. For the IPv6 router it reads `/proc/net/ipv6_route` on Linux, runs `route print -6` on
-Windows, and on macOS runs `route -n get -inet6 default` and `ifconfig` for that interface's
-index. The code is `crates/veil-portmap` and `crates/veil-app/src/engine/router.rs`.
+Windows, and on macOS runs `/sbin/route -n get -inet6 default` and `/sbin/ifconfig` for that
+interface's index. The code is `crates/veil-portmap` and `crates/veil-app/src/engine/router.rs`.
 
 ## 4. Dependencies and licences
 

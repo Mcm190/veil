@@ -262,12 +262,20 @@ fn persistent(app: &mut VeilApp, ui: &mut egui::Ui) {
 /// For a host: whether guests can reach you, and the button that lets them.
 fn firewall(app: &VeilApp, ui: &mut egui::Ui) {
     let state = app.firewall.state();
-    // Linux and macOS: a note and the exact fix in its tooltip, no button (it needs root).
+    // Linux and macOS: a note with the fix in its tooltip. Veil changes nothing (that needs
+    // root): a command, when there is one, is offered to copy and run yourself.
     if let State::Closed(blocker, port) = &state {
-        let (note, tip) = crate::firewall::guide(blocker, *port);
+        let guide = crate::firewall::guide(blocker, *port);
         ui.add_space(8.0);
-        ui.label(RichText::new(note).small().color(theme::WARN))
-            .on_hover_text(tip);
+        ui.label(RichText::new(guide.note).small().color(theme::WARN))
+            .on_hover_text(&guide.text);
+        if let Some(command) = guide.command
+            && pill(ui, Some(Icon::Copy), "Copy command", Tone::Quiet, 280.0)
+                .on_hover_text(format!("{}\n\n{command}", guide.text))
+                .clicked()
+        {
+            ui.ctx().copy_text(command);
+        }
         return;
     }
     // The button needs the kind of network a rule is for. A failed check never guesses it: a

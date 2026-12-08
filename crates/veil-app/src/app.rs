@@ -178,8 +178,13 @@ impl VeilApp {
         };
         self.media.set_camera(self.want_camera && camera_ready);
         self.media.set_mic(self.want_mic && mic_ready);
-        if host && !self.demo {
-            self.firewall.check(self.connection.config().port, &self.ctx);
+        // A public rendezvous set in Settings makes every flow start outbound (hole punching
+        // or its relay), so this machine's firewall no longer stops guests.
+        let config = self.connection.config();
+        if host && !self.demo && config.rendezvous.is_none() {
+            self.firewall.check(config.port, &self.ctx);
+        } else {
+            self.firewall.forget();
         }
         self.screen = Screen::PreJoin { host };
     }

@@ -5,8 +5,8 @@
 //! so each answer carries that interface's index as the scope. Read from each OS's own tool:
 //! - Linux: `/proc/net/ipv6_route`, and `/sys/class/net/<name>/ifindex` for the index.
 //! - Windows: `route print -6 ::/0`, whose first column is the interface index.
-//! - macOS and other BSDs: `route -n get -inet6 default` names the router and its interface,
-//!   and `ifconfig <interface>` gives that interface's index as `scopeid` (#186).
+//! - macOS and other BSDs: `/sbin/route -n get -inet6 default` names the router and its interface,
+//!   and `/sbin/ifconfig <interface>` gives that interface's index as `scopeid` (#186).
 //!
 //! Invariants:
 //! - The parsers are pure and tested on sample output; only `find` touches the system.
@@ -53,12 +53,12 @@ fn sys() -> Option<(Ipv6Addr, u32)> {
         let out = std::process::Command::new(program).args(args).output().ok()?;
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    let (ip, interface) = parse_route_get6(&run("route", &["-n", "get", "-inet6", "default"])?)?;
+    let (ip, interface) = parse_route_get6(&run("/sbin/route", &["-n", "get", "-inet6", "default"])?)?;
     // Only a link-local router needs the interface's index to be dialled.
     if !ip.is_unicast_link_local() {
         return Some((ip, 0));
     }
-    let scope = parse_scopeid(&run("ifconfig", &[interface.as_str()])?)?;
+    let scope = parse_scopeid(&run("/sbin/ifconfig", &[interface.as_str()])?)?;
     Some((ip, scope))
 }
 

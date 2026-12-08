@@ -6,7 +6,7 @@
 //! `veil-media`), so each OS's own tool is read instead:
 //! - Linux: `/proc/net/route`, a file, no process.
 //! - Windows: `route print -4 0.0.0.0`, no console window.
-//! - macOS and other BSDs: `route -n get default`.
+//! - macOS and other BSDs: `/sbin/route -n get default`, by full path.
 //!
 //! Invariants:
 //! - The parsers are pure and tested on sample output; only `find` touches the system.
@@ -47,7 +47,7 @@ fn sys(local: Ipv4Addr) -> Option<Ipv4Addr> {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 fn sys(_local: Ipv4Addr) -> Option<Ipv4Addr> {
-    let output = std::process::Command::new("route")
+    let output = std::process::Command::new("/sbin/route")
         .args(["-n", "get", "default"])
         .output()
         .ok()?;

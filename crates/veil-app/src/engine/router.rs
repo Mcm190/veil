@@ -218,6 +218,11 @@ fn log_line(failure: &Failure) -> String {
 /// What to do by hand when the router did not open the port.
 pub fn guide(failure: &Failure, port: u16, lan: Option<Ipv4Addr>) -> String {
     match failure {
+        Failure::OffRoute => String::from(
+            "Your internet traffic goes through a VPN, so your router cannot pass guests to you. \
+             Turn the VPN off while you host, or use a public veil-node: put it under Settings \
+             > Connection > Rendezvous and relay. Guests on your own network may still join.",
+        ),
         Failure::DoubleNat(ip) => format!(
             "Your internet provider shares one public address between customers (your router's \
              is {ip}), so no router setting can let guests in. Use a public veil-node: put it \
@@ -339,6 +344,13 @@ mod tests {
             text.contains("100.64.3.4") && text.contains("veil-node"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_vpn_is_named_with_what_to_do() {
+        let text = guide(&Failure::OffRoute, 7710, None);
+        assert!(text.contains("VPN") && text.contains("veil-node"), "{text}");
+        assert!(log_line(&Failure::OffRoute).contains("VPN"));
     }
 
     #[tokio::test]

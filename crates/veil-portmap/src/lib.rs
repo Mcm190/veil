@@ -79,6 +79,9 @@ pub enum Failure {
     /// The router mapped it, but its external address is not public, so another NAT sits
     /// in front of it. The mapping was removed.
     DoubleNat(Ipv4Addr),
+    /// This machine's traffic does not leave through the router (a VPN carries it), so a
+    /// router port would not let guests in. Nothing was asked of the router.
+    OffRoute,
 }
 
 impl fmt::Display for Failure {
@@ -93,6 +96,7 @@ impl fmt::Display for Failure {
                 f,
                 "the router's internet address {ip} is not public, so another NAT is in front of it"
             ),
+            Self::OffRoute => f.write_str("this computer's traffic leaves through a VPN, not the router"),
         }
     }
 }
@@ -129,7 +133,13 @@ pub struct Lease {
 impl Lease {
     /// Asks the router to forward UDP `port` on its external address to `local:port`.
     pub async fn open(local: Ipv4Addr, port: u16) -> Result<Self, Failure> {
-        let gateway = gateway::find(local).await;
+        // A VPN carries this machine's traffic: replies to guests would not leave through the
+        // router, so asking it for a port only misleads.
+        let gateway = match gateway::find(local).await {
+            Some(gateway::Found::OffRoute) => return Err(Failure::OffRoute),
+            Some(gateway::Found::Gateway(ip)) => Some(ip),
+            None => None,
+        };
         let mut tried = Vec::new();
         let mut lease = None;
         match gateway {

@@ -147,6 +147,14 @@ fn reach(ui: &mut egui::Ui, reach: &Reachable) {
 /// The host's connection lines (server, router, reach), each with detail in its tooltip.
 pub(crate) fn host_status(view: &CallView, ui: &mut egui::Ui) {
     server(ui, view.call.server_down);
+    // Behind a public rendezvous the pre-join screen kept quiet about the firewall. With the
+    // rendezvous down, guests dial this computer directly, so it matters now.
+    if view.call.server_down
+        && let Some(firewall) = &view.firewall
+        && firewall.behind_rendezvous()
+    {
+        crate::screens::firewall_note::show(firewall, ui);
+    }
     router(ui, &view.call.router);
     apart(ui, view.call.members_apart, &view.call.router);
     reach(ui, &view.call.reach);

@@ -56,14 +56,15 @@ pub async fn discover(local: Ipv4Addr, gateway: Option<Ipv4Addr>) -> Result<Igd,
         .await
         .map_err(|e| format!("cannot open a socket: {e}"))?;
     for target in SEARCH_TARGETS {
-        let search = format!(
-            "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: \
-             {target}\r\n\r\n"
-        );
-        socket
-            .send_to(search.as_bytes(), SocketAddr::V4(SSDP))
-            .await
-            .map_err(|e| format!("cannot search the network: {e}"))?;
+        for to in destinations(gateway) {
+            let sent = socket
+                .send_to(search(to, target).as_bytes(), SocketAddr::V4(to))
+                .await;
+            // A failed direct send leaves the multicast search, which already went out.
+            if to == SSDP {
+                sent.map_err(|e| format!("cannot search the network: {e}"))?;
+            }
+        }
     }
     let deadline = Instant::now() + SEARCH_TIME;
     let mut buf = [0u8; 2048];
@@ -86,6 +87,24 @@ pub async fn discover(local: Ipv4Addr, gateway: Option<Ipv4Addr>) -> Result<Igd,
         }
     }
     Err(last)
+}
+
+/// Where each search goes: the network-wide multicast address, then the gateway itself.
+///
+/// The router answers a multicast search from its own address, which a stateful firewall on
+/// this machine (ufw, firewalld) does not see as a reply and drops. A search sent straight to
+/// the gateway (UPnP 1.1 unicast M-SEARCH) gets an answer that is a reply. Routers that
+/// ignore it still answer the multicast one (#186).
+fn destinations(gateway: Option<Ipv4Addr>) -> Vec<SocketAddrV4> {
+    let direct = gateway.map(|g| SocketAddrV4::new(g, SSDP.port()));
+    std::iter::once(SSDP).chain(direct).collect()
+}
+
+/// An SSDP search for `target` sent to `host`. MX (how long a multicast answer may wait) is
+/// left out of a search sent straight to one device, as UPnP 1.1 says.
+fn search(host: SocketAddrV4, target: &str) -> String {
+    let mx = if host == SSDP { "MX: 1\r\n" } else { "" };
+    format!("M-SEARCH * HTTP/1.1\r\nHOST: {host}\r\nMAN: \"ssdp:discover\"\r\n{mx}ST: {target}\r\n\r\n")
 }
 
 /// The description URL in an SSDP answer from `from`, if Veil may trust it.
@@ -268,5 +287,24 @@ mod tests {
         let public = Ipv4Addr::new(81, 2, 69, 160);
         let far = b"HTTP/1.1 200 OK\r\nLOCATION: http://81.2.69.160:5000/d.xml\r\n\r\n";
         assert!(trusted_location(far, public, None).is_none(), "not local");
+    }
+
+    #[test]
+    fn the_search_also_goes_straight_to_a_known_gateway() {
+        let direct = SocketAddrV4::new(GATEWAY, 1900);
+        assert_eq!(destinations(Some(GATEWAY)), [SSDP, direct]);
+        assert_eq!(destinations(None), [SSDP]);
+    }
+
+    #[test]
+    fn a_search_sent_to_the_gateway_names_it_and_has_no_mx() {
+        let target = SEARCH_TARGETS[0];
+        let multicast = search(SSDP, target);
+        assert!(multicast.contains("HOST: 239.255.255.250:1900\r\n"));
+        assert!(multicast.contains("MX: 1\r\n"));
+        let direct = search(SocketAddrV4::new(GATEWAY, 1900), target);
+        assert!(direct.starts_with("M-SEARCH * HTTP/1.1\r\nHOST: 192.168.1.1:1900\r\n"));
+        assert!(!direct.contains("MX:"));
+        assert!(direct.ends_with(&format!("ST: {target}\r\n\r\n")));
     }
 }

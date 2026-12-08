@@ -21,11 +21,32 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   in, because replies go out through the VPN. Veil now spots this from the routing table on
   Windows, Linux and macOS, asks the router for nothing, and the Way in warning says to turn
   the VPN off while hosting or use a public veil-node. Not yet tried with real VPNs.
+- **Linux and macOS hosts are told when their firewall may block guests** (#186). Before you
+  host, Veil reads ufw or firewalld on Linux and the Application Firewall on macOS, read only.
+  The pre-join screen then says "Your firewall may block guests" (or "blocks", when Veil can
+  read ufw's rules and none names the call's ports), "Your Mac blocks all incoming calls" or
+  "Your Mac's firewall blocks Veil", with what to change in the tooltip. On Linux, once a
+  fixed port is set in Settings › Connection, the screen shows the command for the ports the
+  call uses, with a Copy command button. Veil changes nothing and never runs `sudo`. Check
+  again reads the firewall once more. With a rendezvous set in Settings, the warning shows
+  in the call's People panel only if that rendezvous stops answering. This also applies to
+  Windows: the Allow guests button then moves from the pre-join screen to the People panel.
+  Not yet tried on a real Linux machine or Mac.
+- **macOS asks for Local Network access with a reason.** Veil.app now says why it talks to
+  your router and to people on your network, which macOS 15 and later require. Not yet
+  tried on a real Mac.
 - **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
   can often be fixed by a restart or a firmware update.
 
 ### Fixed
 
+- **A Mac can ask its router for an IPv6 pinhole** (#186). Veil now finds the Mac's IPv6
+  router, so Open hosting ports can request a pinhole for IPv6 guests on macOS. A router
+  that refuses PCP still keeps them out. Not yet tried on a real Mac.
+- **UPnP can work behind a Linux firewall** (#186). ufw and firewalld drop the router's
+  answer to the network-wide search. When Veil knows the gateway, it now also asks it
+  directly, and that answer gets through. Some routers ignore a direct search, and then
+  the firewall can still stop UPnP.
 - **No short link that guests outside cannot open.** The host's own rendezvous' IPv6 address
   no longer allows a short link until its pinhole has opened. The full link is unchanged.
 - **A fixed port now fixes the rendezvous and forwarder ports too.** With a fixed port P in

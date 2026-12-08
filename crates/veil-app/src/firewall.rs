@@ -16,7 +16,9 @@
 //! - The rule names this executable's own path and UDP only: it opens nothing else.
 //! - Scripts go to PowerShell on standard input, never on the command line, so the path
 //!   needs quoting only inside a single-quoted PowerShell string.
-//! - Both jobs run on a thread of their own; the interface only reads the state.
+//! - Both jobs run on a thread of their own; the interface only reads the state. Only the
+//!   latest request may publish: a check for an old port, or one finished after `forget`,
+//!   is dropped.
 //! - Linux and macOS: `posix.rs` reads ufw, firewalld or the Application Firewall and reports
 //!   [`State::Closed`] with the command or setting to change. There is no button: those
 //!   changes need root, and Veil never runs `sudo`.
@@ -92,6 +94,11 @@ pub struct Firewall {
     /// The kind of network the last successful check found blocked. A failed check or change
     /// keeps it, so a retry asks for the same kind instead of guessing.
     profile: Arc<Mutex<Option<Profile>>>,
+    /// Counts requests; a job publishes only if no later request or `forget` came after it.
+    latest: Arc<Mutex<u64>>,
+    /// A public rendezvous is set in Settings, so flows start outbound and the firewall
+    /// matters only while that rendezvous does not answer.
+    behind_rendezvous: Arc<Mutex<bool>>,
 }
 
 impl Firewall {
@@ -99,6 +106,8 @@ impl Firewall {
         Self {
             state: Arc::new(Mutex::new(State::Unknown)),
             profile: Arc::new(Mutex::new(None)),
+            latest: Arc::new(Mutex::new(0)),
+            behind_rendezvous: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -111,57 +120,86 @@ impl Firewall {
         *lock(&self.profile)
     }
 
-    /// Looks for a rule letting in the call `port` (0: not fixed) and its helpers, unless a
-    /// check or change is already running.
+    /// Whether a public rendezvous was set when the host last opened the pre-join screen.
+    pub fn behind_rendezvous(&self) -> bool {
+        *lock(&self.behind_rendezvous)
+    }
+
+    /// Looks for a rule letting in the call `port` (0: not fixed) and its helpers. A check
+    /// already running is replaced, so its answer (perhaps for another port) is dropped. While
+    /// Windows' prompt is open nothing starts: the change checks again when it ends.
     pub fn check(&self, port: u16, ctx: &egui::Context) {
-        if !self.start(State::Checking) {
+        let Some(request) = self.start(State::Checking, false) else {
             return;
-        }
+        };
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             let state = sys::check(port);
-            me.finish(state, &ctx);
+            me.finish(request, state, &ctx);
         });
+    }
+
+    /// Checks before the host's pre-join screen. `behind_rendezvous`: a public rendezvous is
+    /// set, so the warning waits for the call and shows only if that rendezvous is down.
+    pub fn check_for_host(&self, port: u16, behind_rendezvous: bool, ctx: &egui::Context) {
+        *lock(&self.behind_rendezvous) = behind_rendezvous;
+        self.check(port, ctx);
     }
 
     /// Asks Windows to add the rule for `profile`, then checks again.
     pub fn allow(&self, profile: Profile, ctx: &egui::Context) {
-        if !self.start(State::Asking) {
+        let Some(request) = self.start(State::Asking, true) else {
             return;
-        }
+        };
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             let state = match sys::allow(profile) {
                 Ok(()) => sys::check(0),
                 Err(why) => State::Failed(why),
             };
-            me.finish(state, &ctx);
+            me.finish(request, state, &ctx);
         });
     }
 
-    /// Drops a finished check's answer, so a warning from an earlier check is not shown when
-    /// no check applies. A check or change still running keeps going.
+    /// Drops any answer, and any still to come, so a warning is not shown when no check
+    /// applies (a guest, or the demo).
     pub fn forget(&self) {
-        let mut state = lock(&self.state);
-        if !matches!(*state, State::Checking | State::Asking) {
-            *state = State::Unknown;
-        }
+        let mut latest = lock(&self.latest);
+        *latest += 1;
+        *lock(&self.state) = State::Unknown;
+        *lock(&self.behind_rendezvous) = false;
     }
 
-    fn start(&self, next: State) -> bool {
+    /// Starts request `next`, unless Windows' prompt is open (or, with `busy_blocks`, a check
+    /// is running). Returns the request's number.
+    fn start(&self, next: State, busy_blocks: bool) -> Option<u64> {
+        // Locks are always taken `latest` first, so `finish` and `forget` cannot interleave.
+        let mut latest = lock(&self.latest);
         let mut state = lock(&self.state);
-        if matches!(*state, State::Checking | State::Asking) {
-            return false;
+        let busy = match *state {
+            State::Asking => true,
+            State::Checking => busy_blocks,
+            _ => false,
+        };
+        if busy {
+            return None;
         }
         *state = next;
-        true
+        *latest += 1;
+        Some(*latest)
     }
 
-    fn finish(&self, state: State, ctx: &egui::Context) {
+    /// Publishes `state` for `request`, unless a later request or `forget` replaced it.
+    fn finish(&self, request: u64, state: State, ctx: &egui::Context) {
+        let latest = lock(&self.latest);
+        if *latest != request {
+            return;
+        }
         let mut profile = lock(&self.profile);
         *profile = remember(*profile, &state);
         drop(profile);
         *lock(&self.state) = state;
+        drop(latest);
         ctx.request_repaint();
     }
 }
@@ -401,6 +439,25 @@ mod tests {
         assert_eq!(remember(public, &State::Failed(String::from("declined"))), public);
         assert_eq!(remember(None, &State::Failed(String::from("no PowerShell"))), None);
         assert_eq!(remember(public, &State::Allowed), None);
+    }
+
+    #[test]
+    fn only_the_latest_request_publishes() {
+        let (fw, ctx) = (Firewall::new(), egui::Context::default());
+        let closed = |port| State::Closed(posix::Blocker::Ufw { rules_read: true }, port);
+        let old = fw.start(State::Checking, false).unwrap_or_default();
+        let new = fw.start(State::Checking, false).unwrap_or_default();
+        fw.finish(old, closed(7710), &ctx);
+        assert_eq!(fw.state(), State::Checking, "the check for the old port is dropped");
+        fw.finish(new, closed(8810), &ctx);
+        assert_eq!(fw.state(), closed(8810));
+        let late = fw.start(State::Checking, false).unwrap_or_default();
+        fw.forget();
+        fw.finish(late, closed(8810), &ctx);
+        assert_eq!(fw.state(), State::Unknown, "nothing publishes after forget");
+        let asking = fw.start(State::Asking, true);
+        assert!(asking.is_some());
+        assert_eq!(fw.start(State::Checking, false), None, "Windows' prompt is open");
     }
 
     #[test]

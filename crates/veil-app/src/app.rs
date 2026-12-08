@@ -180,10 +180,12 @@ impl VeilApp {
         self.media.set_camera(self.want_camera && camera_ready);
         self.media.set_mic(self.want_mic && mic_ready);
         // A public rendezvous set in Settings makes every flow start outbound (hole punching
-        // or its relay), so this machine's firewall no longer stops guests.
+        // or its relay) while it answers. If it does not, guests dial the host directly, so
+        // the check still runs and the call shows its answer then (`panels::host_status`).
         let config = self.connection.config();
-        if host && !self.demo && config.rendezvous.is_none() {
-            self.firewall.check(config.port, &self.ctx);
+        if host && !self.demo {
+            self.firewall
+                .check_for_host(config.port, config.rendezvous.is_some(), &self.ctx);
         } else {
             self.firewall.forget();
         }
@@ -244,7 +246,9 @@ impl VeilApp {
             you.camera = self.want_camera;
         }
         self.remote.clear();
-        self.screen = Screen::Call(Box::new(CallView::new(call, engine)));
+        let mut view = CallView::new(call, engine);
+        view.firewall = Some(self.firewall.clone());
+        self.screen = Screen::Call(Box::new(view));
         #[cfg(target_os = "android")]
         veil_media::ffi::android::call_active(true);
     }

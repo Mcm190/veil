@@ -123,18 +123,18 @@ pub fn ufw_blocks(conf: &str, defaults: &str) -> bool {
 /// each rule as a comment line, `### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in`:
 /// action, protocol, destination port, destination, source port, source, then (for an app
 /// profile) two names, then the direction (`in`, or `in_<interface>`).
+///
+/// Veil cannot tell which address or interface guests arrive on, so only a rule for any
+/// destination on every interface counts: one for `127.0.0.1` or `in_lo` lets no guest in.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "Linux only"))]
 pub fn ufw_rules_allow(rules: &str, needed: &RangeInclusive<u16>) -> bool {
+    let any = |addr: &str| matches!(addr, "0.0.0.0/0" | "::/0");
     let allowed = rules.lines().filter_map(|line| {
         let f: Vec<&str> = line.strip_prefix("### tuple ###")?.split_whitespace().collect();
-        let (action, proto, dport, sport, src, dir) =
-            (*f.first()?, *f.get(1)?, *f.get(2)?, *f.get(4)?, *f.get(5)?, *f.last()?);
-        let from_anywhere = matches!(src, "0.0.0.0/0" | "::/0") && sport == "any";
-        let inbound = dir == "in" || dir.starts_with("in_");
-        (matches!(action, "allow" | "limit")
-            && matches!(proto, "udp" | "any")
-            && from_anywhere
-            && inbound)
+        let (action, proto, dport, dst) = (*f.first()?, *f.get(1)?, *f.get(2)?, *f.get(3)?);
+        let (sport, src, dir) = (*f.get(4)?, *f.get(5)?, *f.last()?);
+        let unrestricted = any(src) && sport == "any" && any(dst) && dir == "in";
+        (matches!(action, "allow" | "limit") && matches!(proto, "udp" | "any") && unrestricted)
             .then(|| ports(dport))
     });
     covers(allowed.flatten(), needed)
@@ -381,8 +381,14 @@ mod tests {
             -A ufw-user-input -p udp --dport 7710:7712 -j ACCEPT\n";
         assert!(ufw_rules_allow(ranged, &n));
         let listed = "### tuple ### allow udp 7710,7711 0.0.0.0/0 any 0.0.0.0/0 in\n\
-            ### tuple ### allow any 7712 0.0.0.0/0 any 0.0.0.0/0 in_wlan0\n";
+            ### tuple ### allow any 7712 ::/0 any ::/0 in\n";
         assert!(ufw_rules_allow(listed, &n));
+        let one_card = "### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in_wlan0\n";
+        assert!(!ufw_rules_allow(one_card, &n), "guests may arrive on another interface");
+        let loopback = "### tuple ### allow udp 7710:7712 127.0.0.1 any 0.0.0.0/0 in\n";
+        assert!(!ufw_rules_allow(loopback, &n), "no guest reaches 127.0.0.1");
+        let lo = "### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in_lo\n";
+        assert!(!ufw_rules_allow(lo, &n));
         let ssh = "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 OpenSSH - in\n";
         assert!(!ufw_rules_allow(ssh, &n));
         let tcp = "### tuple ### allow tcp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in\n";

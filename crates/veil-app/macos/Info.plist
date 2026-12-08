@@ -12,5 +12,7 @@
     <string>Veil sends your microphone to the people in your call, encrypted end to end.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Veil sends the screen or window you choose to the people in your call, encrypted end to end.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Veil talks to your router to open a port for calls you host, and to people on your network in a call with you.</string>
 </dict>
 </plist>

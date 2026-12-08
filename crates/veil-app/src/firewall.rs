@@ -17,7 +17,13 @@
 //! - Scripts go to PowerShell on standard input, never on the command line, so the path
 //!   needs quoting only inside a single-quoted PowerShell string.
 //! - Both jobs run on a thread of their own; the interface only reads the state.
-//! - Not Windows: there is no Windows firewall to ask, so the state is `Allowed`.
+//! - Linux and macOS: `posix.rs` reads ufw, firewalld or the Application Firewall and reports
+//!   [`State::Closed`] with the command or setting to change. There is no button: those
+//!   changes need root, and Veil never runs `sudo`.
+
+mod posix;
+
+pub use posix::guide;
 
 use std::sync::{Arc, Mutex};
 
@@ -41,6 +47,10 @@ pub enum State {
     /// No rule lets calls in on this kind of network.
     #[cfg_attr(not(windows), allow(dead_code, reason = "Windows firewall only"))]
     Blocked(Profile),
+    /// Linux or macOS: a firewall may drop guests' first packets. The port is the call port
+    /// checked (0: not fixed), for the guide.
+    #[cfg_attr(windows, allow(dead_code, reason = "Linux and macOS firewalls only"))]
+    Closed(posix::Blocker, u16),
     /// Waiting for the person to answer Windows' prompt.
     Asking,
     /// The check or the change did not work; the text says why.
@@ -101,14 +111,15 @@ impl Firewall {
         *lock(&self.profile)
     }
 
-    /// Looks for a rule, unless a check or change is already running.
-    pub fn check(&self, ctx: &egui::Context) {
+    /// Looks for a rule letting in the call `port` (0: not fixed) and its helpers, unless a
+    /// check or change is already running.
+    pub fn check(&self, port: u16, ctx: &egui::Context) {
         if !self.start(State::Checking) {
             return;
         }
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let state = sys::check();
+            let state = sys::check(port);
             me.finish(state, &ctx);
         });
     }
@@ -121,7 +132,7 @@ impl Firewall {
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             let state = match sys::allow(profile) {
-                Ok(()) => sys::check(),
+                Ok(()) => sys::check(0),
                 Err(why) => State::Failed(why),
             };
             me.finish(state, &ctx);
@@ -271,7 +282,8 @@ mod sys {
             .map_err(|e| format!("PowerShell failed: {e}"))
     }
 
-    pub fn check() -> State {
+    /// The rule names the program, not ports, so the port does not matter here.
+    pub fn check(_port: u16) -> State {
         let result = exe().and_then(|exe| powershell(&check_script(&exe)));
         match result {
             Ok(out) => match parse_check(&String::from_utf8_lossy(&out.stdout)) {
@@ -297,10 +309,13 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::{Profile, State};
+    use super::{Profile, State, posix};
 
-    pub fn check() -> State {
-        State::Allowed
+    pub fn check(port: u16) -> State {
+        match posix::check(port) {
+            Some(blocker) => State::Closed(blocker, port),
+            None => State::Allowed,
+        }
     }
 
     pub fn allow(_profile: Profile) -> Result<(), String> {
@@ -349,11 +364,14 @@ mod tests {
     /// Reads this machine's rules (read only): `cargo test -j 8 -p veil-app firewall --
     /// --ignored --nocapture`. The test binary has no rule, so this prints `Blocked`.
     #[test]
-    #[ignore = "runs PowerShell to read the firewall rules"]
+    #[ignore = "runs PowerShell, ufw/firewalld or socketfilterfw to read the firewall"]
     fn firewall_check_reads_this_machines_rules() {
-        let state = sys::check();
+        let state = sys::check(0);
         println!("firewall: {state:?}");
-        assert!(matches!(state, State::Allowed | State::Blocked(_)), "{state:?}");
+        assert!(
+            matches!(state, State::Allowed | State::Blocked(_) | State::Closed(..)),
+            "{state:?}"
+        );
     }
 
     #[test]

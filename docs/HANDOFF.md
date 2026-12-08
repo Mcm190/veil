@@ -660,7 +660,8 @@ private keys never leave the device. OS randomness is `getrandom::SysRng`.
   does not follow a change of Windows' default (`veil-media/src/ffi/windows/audio.rs`). No echo cancellation of Veil's own
   where the device has none.
 - Router ports (`veil-portmap/src/lib.rs`): IPv6 pinholes by PCP only (no UPnP IGDv2
-  pinholes), and no IPv6 router lookup on macOS (`gateway6.rs`); a second NAT is spotted only from a
+  pinholes), and the macOS IPv6 router lookup (`gateway6.rs`, #186) is untested on a real Mac;
+  a second NAT is spotted only from a
   private or shared router address, not by comparing with a rendezvous's reflection; a UPnP
   router that allows permanent mappings only keeps one after a crash.
 - H.264 decoding is on the CPU; the GPU path needs a D3D11 device manager

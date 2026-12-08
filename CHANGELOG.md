@@ -16,11 +16,23 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   and its relay is private, or IPv6 while the guest has none, the guest is asked to have the host turn on
   UPnP or forward a port. The Allow guests advice, which only helps a Windows host, is no
   longer given to guests.
+- **Linux and macOS hosts are told when their firewall may block guests** (#186). Before you
+  host, Veil reads ufw or firewalld on Linux and the Application Firewall on macOS, read only.
+  The pre-join screen then says "Your firewall may block guests", "Your Mac blocks all
+  incoming calls", "Your Mac's firewall blocks Veil" or "Allow Veil when your Mac asks", with
+  the exact command or setting in the tooltip. Veil changes nothing and never runs `sudo`.
+- **macOS asks for Local Network access with a reason.** Veil.app now says why it talks to
+  your router and to people on your network, which macOS 15 and later require.
 - **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
   can often be fixed by a restart or a firmware update.
 
 ### Fixed
 
+- **A Mac can ask its router for an IPv6 pinhole** (#186). Veil now finds the Mac's IPv6
+  router, so Open hosting ports also lets IPv6 guests through on macOS.
+- **UPnP works behind a Linux firewall** (#186). The router's answer to the network-wide
+  search was dropped by ufw and firewalld. Veil now also asks the gateway directly, and that
+  answer gets through.
 - **No short link that guests outside cannot open.** The host's own rendezvous' IPv6 address
   no longer allows a short link until its pinhole has opened. The full link is unchanged.
 - **A fixed port now fixes the rendezvous and forwarder ports too.** With a fixed port P in

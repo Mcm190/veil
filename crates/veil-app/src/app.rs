@@ -179,7 +179,7 @@ impl VeilApp {
         self.media.set_camera(self.want_camera && camera_ready);
         self.media.set_mic(self.want_mic && mic_ready);
         if host && !self.demo {
-            self.firewall.check(&self.ctx);
+            self.firewall.check(self.connection.config().port, &self.ctx);
         }
         self.screen = Screen::PreJoin { host };
     }

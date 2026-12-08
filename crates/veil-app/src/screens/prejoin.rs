@@ -262,10 +262,18 @@ fn persistent(app: &mut VeilApp, ui: &mut egui::Ui) {
 /// For a host: whether guests can reach you, and the button that lets them.
 fn firewall(app: &VeilApp, ui: &mut egui::Ui) {
     let state = app.firewall.state();
+    // Linux and macOS: a note and the exact fix in its tooltip, no button (it needs root).
+    if let State::Closed(blocker, port) = &state {
+        let (note, tip) = crate::firewall::guide(blocker, *port);
+        ui.add_space(8.0);
+        ui.label(RichText::new(note).small().color(theme::WARN))
+            .on_hover_text(tip);
+        return;
+    }
     // The button needs the kind of network a rule is for. A failed check never guesses it: a
     // Private rule clicked on a Public network would change nothing and keep failing.
     let (note, profile) = match &state {
-        State::Unknown | State::Allowed => return,
+        State::Unknown | State::Allowed | State::Closed(..) => return,
         State::Checking => ("Checking your firewallâ€¦", None),
         State::Asking => ("Confirm in the Windows prompt", None),
         State::Blocked(Profile::Public) => ("This network is set to Public", Some(Profile::Public)),

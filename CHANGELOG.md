@@ -21,16 +21,19 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   The pre-join screen then says "Your firewall may block guests" (or "blocks", when Veil can
   read ufw's rules), "Your Mac blocks all incoming calls" or "Your Mac's firewall blocks Veil",
   with what to change in the tooltip and, on Linux, a Copy command button. Veil changes
-  nothing and never runs `sudo`. No check runs when a rendezvous is set in Settings.
+  nothing and never runs `sudo`. Check again reads the firewall once more. No check runs
+  when a rendezvous is set in Settings. Not yet tried on a real Linux machine or Mac.
 - **macOS asks for Local Network access with a reason.** Veil.app now says why it talks to
-  your router and to people on your network, which macOS 15 and later require.
+  your router and to people on your network, which macOS 15 and later require. Not yet
+  tried on a real Mac.
 - **veil.log says what to try when no router answers.** "UPnP on" routers that do not answer
   can often be fixed by a restart or a firmware update.
 
 ### Fixed
 
 - **A Mac can ask its router for an IPv6 pinhole** (#186). Veil now finds the Mac's IPv6
-  router, so Open hosting ports also lets IPv6 guests through on macOS.
+  router, so Open hosting ports also lets IPv6 guests through on macOS. Not yet tried on a
+  real Mac.
 - **UPnP works behind a Linux firewall** (#186). The router's answer to the network-wide
   search was dropped by ufw and firewalld. Veil now also asks the gateway directly, and that
   answer gets through.

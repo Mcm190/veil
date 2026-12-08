@@ -370,8 +370,9 @@ mod tests {
         assert_eq!(system_program(Some(""), "netsh.exe"), r"C:\Windows\System32\netsh.exe");
     }
 
-    /// Reads this machine's rules (read only): `cargo test -j 8 -p veil-app firewall --
-    /// --ignored --nocapture`. The test binary has no rule, so this prints `Blocked`.
+    /// Reads this machine's firewall (read only): `cargo test -j 8 -p veil-app firewall --
+    /// --ignored --nocapture`. Prints `Blocked` on Windows (the test binary has no rule of its
+    /// own), and `Closed` or `Allowed` on Linux and macOS.
     #[test]
     #[ignore = "runs PowerShell, ufw/firewalld or socketfilterfw to read the firewall"]
     fn firewall_check_reads_this_machines_rules() {

@@ -238,15 +238,17 @@ pub fn guide(blocker: &Blocker, port: u16) -> Guide {
             note: "Your Mac blocks all incoming calls",
             text: String::from(
                 "Turn off Block all incoming connections in System Settings > Network > \
-                 Firewall > Options, or guests cannot reach you.",
+                 Firewall > Options (on macOS 12 and earlier: System Preferences > Security & \
+                 Privacy > Firewall > Firewall Options), or guests cannot reach you.",
             ),
             command: None,
         },
         Blocker::MacBlocked => Guide {
             note: "Your Mac's firewall blocks Veil",
             text: String::from(
-                "In System Settings > Network > Firewall > Options, set Veil to Allow incoming \
-                 connections.",
+                "In System Settings > Network > Firewall > Options (on macOS 12 and earlier: \
+                 System Preferences > Security & Privacy > Firewall > Firewall Options), set \
+                 Veil to Allow incoming connections.",
             ),
             command: None,
         },
@@ -300,10 +302,37 @@ pub fn check(_port: u16) -> Option<Blocker> {
     None
 }
 
-/// A tool's standard output, or `None` if it cannot run or fails.
+/// A tool's standard output, or `None` if it cannot run, fails, or takes longer than
+/// [`TOOL_LIMIT`]. `firewall-cmd` waits on D-Bus and polkit, and a wedged one must not leave
+/// the check stuck on "Checking" for the rest of the session.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(program).args(args).output().ok()?;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    const TOOL_LIMIT: Duration = Duration::from_secs(5);
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    // The answers are a few lines, far below a pipe's buffer, so the tool never waits on us.
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < TOOL_LIMIT => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())

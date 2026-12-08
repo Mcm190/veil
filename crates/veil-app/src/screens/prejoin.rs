@@ -276,6 +276,10 @@ fn firewall(app: &VeilApp, ui: &mut egui::Ui) {
         {
             ui.ctx().copy_text(command);
         }
+        // After changing the firewall, see the answer here rather than going back.
+        if pill(ui, Some(Icon::Refresh), "Check again", Tone::Quiet, 280.0).clicked() {
+            app.firewall.check(*port, ui.ctx());
+        }
         return;
     }
     // The button needs the kind of network a rule is for. A failed check never guesses it: a

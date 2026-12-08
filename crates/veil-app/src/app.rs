@@ -70,7 +70,8 @@ pub struct VeilApp {
     pub remote: HashMap<u32, TextureHandle>,
     /// Where each person's head is, for tiles that crop their picture.
     pub framing: crate::framing::Framing,
-    /// Whether Windows lets guests reach you, checked before you host.
+    /// Whether this device's firewall may block guests (Windows Defender, ufw or firewalld,
+    /// or the macOS Application Firewall), checked before you host.
     pub firewall: crate::firewall::Firewall,
     /// Your device key and the keys you verified, kept between calls.
     pub keys: Arc<Mutex<KeyStore>>,

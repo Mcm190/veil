@@ -190,7 +190,7 @@ pub fn ufw_rules(rules: &str, needed: &RangeInclusive<u16>) -> UfwRules {
         if !matches!(action, "allow" | "limit") || !matches!(*proto, "udp" | "any") {
             continue;
         }
-        let unrestricted = any(*src) && *sport == "any" && any(*dst) && *dir == "in";
+        let unrestricted = any(src) && *sport == "any" && any(dst) && *dir == "in";
         let list = if unrestricted { &mut everywhere } else { &mut scoped };
         list.extend(ports(dport));
     }

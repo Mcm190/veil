@@ -2,7 +2,12 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
-## Unreleased
+## 0.1.20, 08/12/2026
+
+### Added
+
+- **An Arch Linux package.** Each release now includes `veil-X.Y.Z-linux-x64.pkg.tar.zst`
+  for Arch and its derivatives, beside the AppImage, `.deb`, `.rpm` and `.tar.gz`.
 
 ### Changed
 
@@ -54,6 +59,11 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   use P+1 and P+2 instead of a random port each call. A firewall can then allow one range,
   such as `ufw allow 47800:47802/udp`, so guests can fetch a short link and reach each other.
   If one of those ports is taken, Veil uses a free one and says so in veil.log.
+
+### Security
+
+- serde_json 1.0.157, for the advisory on deeply nested `RawValue` input overflowing the
+  stack.
 
 ## 0.1.19, 06/12/2026
 

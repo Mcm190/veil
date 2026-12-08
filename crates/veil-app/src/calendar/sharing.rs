@@ -125,11 +125,11 @@ impl Store {
                 self.events = before;
                 return Err(why);
             }
-            // Update dismissals and invalidate the cache only after the changes are saved.
+            // Update dismissals and invalidate the caches only after the changes are saved.
             for id in moved {
                 self.clear_dismissals(id);
             }
-            self.due_cache = None;
+            self.invalidate_caches();
         }
         Ok(report)
     }

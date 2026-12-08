@@ -50,6 +50,40 @@ fn a_rescheduled_hosted_meeting_gets_a_new_reminder() {
 }
 
 #[test]
+fn a_reactivated_import_gets_its_reminder_back_and_marks_its_day() {
+    let mut store = Store::open(None);
+    let here = Zone::named("Europe/London").unwrap();
+    let ics = |status| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:review\r\nSUMMARY:Review\r\nORGANIZER:mailto:host@example.org\r\nDTSTART:20261207T100000\r\nDTEND:20261207T103000\r\nSTATUS:{status}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let now = here.instant(at(2026, 12, 7, 9, 50));
+    let day = here.wall(now).date;
+    assert!(store.days_with_meetings(day, day, here).is_empty());
+
+    let active = ics("CONFIRMED");
+    assert_eq!(store.import_in(active.as_bytes(), here).unwrap().added, 1);
+    assert!(store.days_with_meetings(day, day, here).contains(&day));
+    let id = store.due_in(now, here)[0].id;
+    store.dismiss(id, day);
+    assert!(store.due_in(now, here).is_empty());
+    assert!(store.days_with_meetings(day, day, here).contains(&day));
+
+    let cancelled = ics("CANCELLED");
+    assert_eq!(
+        store.import_in(cancelled.as_bytes(), here).unwrap().updated,
+        1
+    );
+    assert!(store.due_in(now, here).is_empty());
+    assert!(store.days_with_meetings(day, day, here).is_empty());
+
+    assert_eq!(store.import_in(active.as_bytes(), here).unwrap().updated, 1);
+    assert_eq!(store.due_in(now, here)[0].id, id);
+    assert!(store.days_with_meetings(day, day, here).contains(&day));
+}
+
+#[test]
 fn only_a_saved_update_from_the_same_organizer_resets_dismissal() {
     let mut store = Store::open(None);
     let ics = |hour, host| {

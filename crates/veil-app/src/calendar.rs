@@ -190,6 +190,7 @@ pub struct Store {
     /// Reminders dismissed this run, by meeting and day.
     dismissed: HashSet<(Id, Date)>,
     due_cache: Option<reminders::DueCache>,
+    meeting_days_cache: store::MeetingDaysCache,
 }
 
 /// The displayed dates and times of the selected occurrence.

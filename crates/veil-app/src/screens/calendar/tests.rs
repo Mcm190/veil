@@ -1,5 +1,5 @@
 use super::{
-    blocks::{all_day_band, band_rows, next_start, pack_columns, span_on, when},
+    blocks::{all_day_band, band_rows, band_times, next_start, pack_columns, span_on, when},
     files::file_name,
     grid::clickable_span,
     header::{next_half_hour, range_title},
@@ -255,6 +255,20 @@ fn band_rows_keep_meetings_on_the_same_days_apart() {
 }
 
 #[test]
+fn timed_band_blocks_label_both_dates_and_times() {
+    let start = at(31, 23, 30);
+    let end = start.add_minutes(DAY_MINUTES + 180);
+    assert_eq!(
+        band_times(start, end, false),
+        ["23:30 · Dec 31", "02:30 · Jan 2"]
+    );
+    assert_eq!(
+        band_times(start, end, true),
+        ["11:30 PM · Dec 31", "2:30 AM · Jan 2"]
+    );
+}
+
+#[test]
 fn a_meetings_times_name_the_end_day_when_it_is_another() {
     assert_eq!(
         when(at(7, 9, 0), at(7, 10, 0), false, false),
@@ -280,6 +294,7 @@ fn week_numbers_match_the_iso_week_whatever_the_first_day() {
     assert_eq!(week_number(d(2026, 11, 30)), 49, "Monday start");
     assert_eq!(week_number(d(2026, 11, 29)), 49, "Sunday start");
     assert_eq!(week_number(d(2026, 11, 28)), 49, "Saturday start");
+    assert_eq!(week_number(d(2026, 12, 4)), 50, "Friday start");
     assert_eq!(week_number(d(2026, 12, 28)), 53, "2026 has 53 weeks");
     assert_eq!(week_number(d(2027, 1, 3)), 1, "Sunday start, the new year");
 }

@@ -61,9 +61,8 @@ pub(super) fn show(app: &mut VeilApp, ui: &mut Ui) {
         });
 }
 
-/// The ISO week number for a row of seven days starting on `row_start`. The row's middle day
-/// is in the ISO week holding most of the row, whichever day the week starts on; the first
-/// day is not when the week starts on a Saturday or Sunday.
+/// The middle day gives the ISO week containing most of the row. For Friday, Saturday and
+/// Sunday starts, the row's first day belongs to the preceding ISO week.
 pub(super) fn week_number(row_start: Date) -> u8 {
     row_start.add_days(3).iso_week()
 }
@@ -73,7 +72,8 @@ pub(super) fn week_number(row_start: Date) -> u8 {
 fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
     let view = &mut app.calendar_view;
     let settings = &app.calendar.settings;
-    let today = calendar::today();
+    let here = calendar::zone();
+    let today = here.wall(mailcraft_time::now()).date;
     let in_view = days_in_view(view.date, view.days, settings);
     let (range_from, range_to) = (
         in_view.first().copied().unwrap_or(view.date),
@@ -112,13 +112,15 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
         }
     }
 
-    let first_day = month.start_of_week(settings.week_start);
+    let week_start = settings.week_start;
+    let week_numbers = settings.week_numbers;
+    let first_day = month.start_of_week(week_start);
     let last_day = first_day.add_days(41);
-    let busy = app.calendar.days_with_meetings(first_day, last_day);
+    let busy = app.calendar.days_with_meetings(first_day, last_day, here);
 
     let (head, _) = ui.allocate_exact_size(vec2(width, MINI_HEAD_H), Sense::hover());
     for i in 0..7u8 {
-        let weekday = Weekday::from_index(i64::from(settings.week_start.index()) + i64::from(i));
+        let weekday = Weekday::from_index(i64::from(week_start.index()) + i64::from(i));
         let initial: String = weekday.short().chars().take(1).collect();
         ui.painter().text(
             pos2(x0 + (f32::from(i) + 0.5) * cell_w, head.center().y),
@@ -145,7 +147,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
                 mix(T.surface, T.accent, 0.22),
             );
         }
-        if settings.week_numbers {
+        if week_numbers {
             painter.text(
                 pos2(x0 - 5.0, top + MINI_ROW_H / 2.0),
                 Align2::RIGHT_CENTER,
@@ -205,7 +207,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
         view.mini_month = month.add_months(step);
         ui.ctx().request_repaint();
     } else if let Some(day) = selected {
-        go_to(view, day, settings);
+        go_to(view, day, &app.calendar.settings);
         view.mini_month = day.start_of_month();
         view.mini_for = day;
         ui.ctx().request_repaint();
@@ -213,7 +215,7 @@ fn date_navigator(app: &mut VeilApp, ui: &mut Ui) {
         // The navigator follows the grid when the grid moves to a month it does not show,
         // and leaves a month chosen with its arrows alone until then.
         view.mini_for = view.date;
-        if !days_in_view(view.date, view.days, settings)
+        if !days_in_view(view.date, view.days, &app.calendar.settings)
             .iter()
             .any(|d| d.start_of_month() == month)
         {

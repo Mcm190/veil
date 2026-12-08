@@ -2,7 +2,7 @@
 
 use eframe::egui::{Color32, CornerRadius, Painter, Rect, RichText, Ui, pos2};
 use mailcraft_model::Event;
-use mailcraft_time::{Date, DateTime};
+use mailcraft_time::{Date, DateTime, month_short};
 
 use super::{DAY_MINUTES, T, THEIRS, clipped, header, mix, regular};
 use crate::calendar::{self, Shown};
@@ -49,7 +49,7 @@ pub(super) fn pack_columns(spans: &[(i64, i64)]) -> Vec<(usize, usize)> {
     out
 }
 
-/// The rows of the all-day band: `ranges` are the first and last day columns each meeting
+/// The rows of the band above the hours: `ranges` are the first and last day columns each meeting
 /// covers, in the order they are laid out. Each takes the first row free across all its days.
 pub(super) fn band_rows(ranges: &[(usize, usize)]) -> Vec<usize> {
     let mut rows: Vec<Vec<(usize, usize)>> = Vec::new();
@@ -81,9 +81,7 @@ pub(super) fn span_on(shown: &Shown<'_>, day: Date) -> Option<(i64, i64)> {
     (touches && start < DAY_MINUTES).then_some((start, end))
 }
 
-/// Whether an occurrence goes in the band of all-day meetings above the hours rather than in
-/// the hour columns: an all-day meeting, or one that lasts a day or more, would otherwise fill
-/// every column it touches and cover the free time beside it.
+/// The band above the hours holds all-day meetings and timed meetings lasting a day or more.
 pub(super) fn all_day_band(shown: &Shown<'_>) -> bool {
     shown.event.all_day || shown.at.start.minutes_until(shown.at.end) >= DAY_MINUTES
 }
@@ -133,13 +131,31 @@ pub(super) fn next_start(
         .min()
 }
 
+pub(super) enum BlockLabel {
+    Title,
+    TimeRange { twelve: bool },
+    DatesAndTimes { twelve: bool },
+}
+
+/// Compact endpoints for a timed meeting in the band, even when only one of its days is visible.
+pub(super) fn band_times(start: DateTime, end: DateTime, twelve: bool) -> [String; 2] {
+    [start, end].map(|at| {
+        format!(
+            "{} · {} {}",
+            at.time_short(twelve),
+            month_short(at.date.month),
+            at.date.day
+        )
+    })
+}
+
 /// MailCraft's block: a soft fill of the meeting's colour, a stronger edge down its left, the
 /// title in bold and the times under it when there is room. A meeting that is over is dimmer.
 pub(super) fn paint_block(
     painter: &Painter,
     rect: Rect,
     item: &Shown<'_>,
-    twelve: bool,
+    label: BlockLabel,
     hovered: bool,
     past: bool,
 ) {
@@ -170,12 +186,7 @@ pub(super) fn paint_block(
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let (left, width) = (rect.min.x + EDGE_W + 5.0, rect.width() - EDGE_W - 9.0);
     let ink = if past { T.dim } else { T.text };
-    let times = format!(
-        "{} – {}",
-        item.at.start.time_short(twelve),
-        item.at.end.time_short(twelve)
-    );
-    if rect.height() < 32.0 {
+    if rect.height() < 32.0 || matches!(label, BlockLabel::Title) {
         clipped(
             &painter,
             pos2(left, rect.center().y),
@@ -193,6 +204,29 @@ pub(super) fn paint_block(
         &item.event.title,
         theme::bold(11.5),
         ink,
+    );
+    let twelve = match label {
+        BlockLabel::Title => return,
+        BlockLabel::DatesAndTimes { twelve } => {
+            let times = band_times(item.at.start, item.at.end, twelve);
+            for (y, time) in [24.0, 37.0].into_iter().zip(&times) {
+                clipped(
+                    &painter,
+                    pos2(left, rect.min.y + y),
+                    width,
+                    time,
+                    regular(10.5),
+                    T.dim,
+                );
+            }
+            return;
+        }
+        BlockLabel::TimeRange { twelve } => twelve,
+    };
+    let times = format!(
+        "{} – {}",
+        item.at.start.time_short(twelve),
+        item.at.end.time_short(twelve)
     );
     clipped(
         &painter,

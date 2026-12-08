@@ -462,8 +462,9 @@ fn every_day_a_meeting_covers_has_a_meeting() {
 
     let day = |y, m, d| Date::new(y, m, d).unwrap();
     let mut busy: Vec<_> = store
-        .days_with_meetings(day(2026, 12, 1), day(2026, 12, 31))
-        .into_iter()
+        .days_with_meetings(day(2026, 12, 1), day(2026, 12, 31), zone())
+        .iter()
+        .copied()
         .collect();
     busy.sort();
     assert_eq!(
@@ -479,14 +480,62 @@ fn every_day_a_meeting_covers_has_a_meeting() {
     );
     assert!(
         store
-            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31))
+            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31), zone())
             .contains(&day(2027, 1, 1))
     );
     assert!(
         !store
-            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31))
+            .days_with_meetings(day(2027, 1, 1), day(2027, 1, 31), zone())
             .contains(&day(2027, 1, 2)),
         "an all-day meeting ends at the start of the day after its last"
+    );
+}
+
+#[test]
+fn the_mini_month_refreshes_for_local_edits_and_removals() {
+    let mut store = Store::open(None);
+    let here = zone();
+    let start = at(2026, 12, 7, 9, 0);
+    let next = start.add_days(1);
+    let (from, to) = (start.date, next.date);
+    assert!(store.days_with_meetings(from, to, here).is_empty());
+
+    let mut meeting = draft("Review", start);
+    let id = store.put(None, &meeting, "Max").unwrap();
+    assert_eq!(
+        store.days_with_meetings(from, to, here),
+        &HashSet::from([from])
+    );
+
+    meeting.start = next;
+    store.put(Some(id), &meeting, "Max").unwrap();
+    assert_eq!(
+        store.days_with_meetings(from, to, here),
+        &HashSet::from([to])
+    );
+
+    store.remove(id).unwrap();
+    assert!(store.days_with_meetings(from, to, here).is_empty());
+}
+
+#[test]
+fn the_mini_month_refreshes_for_a_new_zone() {
+    let mut store = Store::open(None);
+    let london = Zone::named("Europe/London").unwrap();
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:weekly\r\nDTSTART;TZID=America/New_York:20260302T193000\r\nDTEND;TZID=America/New_York:20260302T200000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, london).unwrap();
+
+    // London and UTC agreed when the series began. On this date the occurrence is
+    // Monday 23:30–00:00 in UTC and Tuesday 00:30–01:00 in London.
+    let monday = at(2026, 3, 30, 0, 0).date;
+    let tuesday = monday.add_days(1);
+    assert_eq!(
+        store.days_with_meetings(monday, tuesday, london),
+        &HashSet::from([tuesday])
+    );
+    assert_eq!(
+        store.days_with_meetings(monday, tuesday, Zone::UTC),
+        &HashSet::from([monday])
     );
 }
 

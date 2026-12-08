@@ -13,6 +13,12 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+#[derive(Default)]
+pub(super) struct MeetingDaysCache {
+    range: Option<(Date, Date, Zone)>,
+    days: HashSet<Date>,
+}
+
 impl Store {
     /// Loads `calendar.json` from `dir`; `None` keeps everything in memory (tests, no folder).
     pub fn open(dir: Option<PathBuf>) -> Self {
@@ -24,6 +30,7 @@ impl Store {
             problem: None,
             dismissed: HashSet::new(),
             due_cache: None,
+            meeting_days_cache: MeetingDaysCache::default(),
         };
         let Some(dir) = store.dir.clone() else {
             return store;
@@ -132,8 +139,13 @@ impl Store {
             self.settings = settings;
             return Err(why);
         }
-        self.due_cache = None;
+        self.invalidate_caches();
         Ok(out)
+    }
+
+    pub(super) fn invalidate_caches(&mut self) {
+        self.due_cache = None;
+        self.meeting_days_cache.range = None;
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<(), String> {
@@ -233,17 +245,20 @@ impl Store {
 
     /// The days from `from` to `to` with any part of a meeting: one over several days marks
     /// each of them, as the grid draws it on each.
-    pub fn days_with_meetings(&self, from: Date, to: Date) -> HashSet<Date> {
-        let mut days = HashSet::new();
-        for shown in self.occurrences(from, to, zone()) {
-            let last = last_day(shown.at.start, shown.at.end).min(to);
-            let mut day = shown.at.start.date.max(from);
-            while day <= last {
-                days.insert(day);
-                day = day.add_days(1);
+    pub fn days_with_meetings(&mut self, from: Date, to: Date, here: Zone) -> &HashSet<Date> {
+        let range = Some((from, to, here));
+        if self.meeting_days_cache.range != range {
+            let mut days = HashSet::new();
+            for shown in self.occurrences(from, to, here) {
+                let first = shown.at.start.date.max(from);
+                let last = last_day(shown.at.start, shown.at.end).min(to);
+                for offset in 0..=first.days_until(last) {
+                    days.insert(first.add_days(offset));
+                }
             }
+            self.meeting_days_cache = MeetingDaysCache { range, days };
         }
-        days
+        &self.meeting_days_cache.days
     }
 
     pub fn remaining_today(
@@ -291,11 +306,11 @@ impl Store {
     }
 }
 
-/// Whether an update moves when a meeting's reminder is due, so an earlier dismissal no
-/// longer applies: its start, repetition or reminder lead time changed.
+/// Whether an update changes when a meeting can remind, including cancellation or reactivation.
 pub(super) fn schedule_changed(previous: &Event, current: &Event) -> bool {
     previous.start != current.start
         || previous.reminder_minutes != current.reminder_minutes
+        || previous.cancelled != current.cancelled
         || previous.start_zone != current.start_zone
         || previous.start_repeated != current.start_repeated
         || previous.all_day != current.all_day

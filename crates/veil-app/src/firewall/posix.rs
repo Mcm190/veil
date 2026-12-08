@@ -4,8 +4,9 @@
 //! that drops unasked inbound UDP looks, to a guest, exactly like a host that is not there.
 //! - Linux, ufw: `/etc/ufw/ufw.conf` and `/etc/default/ufw` say whether ufw drops by default.
 //!   Its rules, `/etc/ufw/user.rules`, are read where the system lets anyone read them (Arch
-//!   does; Debian and Ubuntu need root). Unread rules give a softer "may block" warning that
-//!   allows for ports already opened.
+//!   does; Debian and Ubuntu need root). Unread rules, or rules Veil sets aside (one address
+//!   or interface), give a softer "may block" warning
+//!   that allows for ports already opened.
 //! - Linux, firewalld: `firewall-cmd --state` and `--list-all` answer without root. A zone
 //!   whose target is ACCEPT, or whose ports together cover the call's, lets guests in.
 //! - macOS: `socketfilterfw` reports the Application Firewall, Block all incoming, and whether
@@ -15,8 +16,9 @@
 //! - Nothing here changes a firewall. Each needs root, and Veil never runs `sudo`: the person
 //!   gets the exact command or setting instead ([`guide`]), with the command apart so it can
 //!   be copied.
-//! - The ports checked match `engine/host.rs` `next_port`: P, P+1 and P+2 when the call port P
-//!   is fixed and P+2 fits; otherwise the system's own range, and the advice is to fix a port.
+//! - The ports checked match `engine/host.rs` `next_port`: the call port P, then P+1 for the
+//!   host's own rendezvous and P+2 for its own forwarder when it runs them ([`Ports`]). With
+//!   no fixed port, the system's own range, and the advice is to fix a port.
 //! - The parsers are pure and tested on sample output; only `check` touches the system, and
 //!   it runs tools by full path.
 //! - No answer (a tool missing or failing) means no warning, as before this check existed.
@@ -37,9 +39,10 @@ const ANY_PORT: RangeInclusive<u16> = 32768..=60999;
 #[allow(dead_code, reason = "each system builds only its own firewall's variants")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Blocker {
-    /// ufw is on and drops unasked inbound traffic. `rules_read`: its rules were read and do
-    /// not allow the call's ports; otherwise they could not be read.
-    Ufw { rules_read: bool },
+    /// ufw is on and drops unasked inbound traffic. `sure`: its rules were read and no allow
+    /// rule names the call's ports; otherwise they could not be read, or a rule Veil set aside
+    /// may let guests in.
+    Ufw { sure: bool },
     /// firewalld's zone does not let the call's ports in.
     Firewalld { zone: String },
     /// macOS: Block all incoming connections is on.
@@ -59,17 +62,39 @@ pub struct Guide {
     pub command: Option<String>,
 }
 
-/// The call port and its two helpers (`engine/host.rs` `next_port`), when the call port is
-/// fixed and the helpers fit below 65536. `None` means any free port.
-pub fn fixed(port: u16) -> Option<RangeInclusive<u16>> {
-    (port != 0).then_some(())?;
-    port.checked_add(2).map(|top| port..=top)
+/// The ports a host's call uses: the call port (0: any free one) and how many of the host's
+/// own helpers follow it (`engine/host.rs`): 2 with its own rendezvous and forwarder, 1 with
+/// its own rendezvous and a forwarder from Settings, 0 with a rendezvous from Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ports {
+    pub call: u16,
+    pub helpers: u16,
+}
+
+impl Ports {
+    /// The ports for a host whose Settings name a rendezvous and a forwarder, or not.
+    pub fn for_host(call: u16, rendezvous_set: bool, forwarder_set: bool) -> Self {
+        let helpers = match (rendezvous_set, forwarder_set) {
+            (true, _) => 0,
+            (false, true) => 1,
+            (false, false) => 2,
+        };
+        Self { call, helpers }
+    }
+}
+
+/// The call port and its helpers, when the call port is fixed. `None` means any free port.
+///
+/// shortcut: a helper past 65535 takes any free port (`next_port` gives 0), which no range
+/// can name, so the range stops at 65535; upgrade if `next_port` ever wraps instead.
+pub fn fixed(ports: Ports) -> Option<RangeInclusive<u16>> {
+    (ports.call != 0).then(|| ports.call..=ports.call.saturating_add(ports.helpers))
 }
 
 /// The UDP ports a host uses: [`fixed`], or the system's own range.
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code, reason = "Linux only"))]
-pub fn needed(port: u16) -> RangeInclusive<u16> {
-    fixed(port).unwrap_or(ANY_PORT)
+pub fn needed(ports: Ports) -> RangeInclusive<u16> {
+    fixed(ports).unwrap_or(ANY_PORT)
 }
 
 /// Whether `entries` together allow every port in `needed`.
@@ -119,25 +144,64 @@ pub fn ufw_blocks(conf: &str, defaults: &str) -> bool {
     enabled && value(defaults, "DEFAULT_INPUT_POLICY").as_deref() != Some("ACCEPT")
 }
 
-/// Reads ufw's `user.rules`: whether its rules let UDP `needed` in from anywhere. ufw writes
-/// each rule as a comment line, `### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in`:
-/// action, protocol, destination port, destination, source port, source, then (for an app
-/// profile) two names, then the direction (`in`, or `in_<interface>`).
+/// What ufw's rules say about the call's ports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UfwRules {
+    /// Rules that apply everywhere let every needed port in.
+    Allow,
+    /// Not enough, but a rule Veil set aside (one address, one interface, some sources)
+    /// names a needed port, so it may still let guests in.
+    Maybe,
+    /// No allow rule names a needed port.
+    Block,
+}
+
+/// Reads ufw's `user.rules`. ufw writes each rule as a comment line,
+/// `### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in`: action (with `_log` or
+/// `_log-all` when logged), protocol, destination port, destination, source port, source,
+/// then (for an app profile) two names, then the direction (`in`, or `in_<interface>`), then
+/// ` comment=<hex>` when the rule has a comment (ufw's `backend_iptables.py`).
 ///
 /// Veil cannot tell which address or interface guests arrive on, so only a rule for any
-/// destination on every interface counts: one for `127.0.0.1` or `in_lo` lets no guest in.
+/// destination on every interface counts as allowing: one for `127.0.0.1` or `in_lo` lets
+/// no guest in, and one for `in_wlan0` may or may not.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "Linux only"))]
-pub fn ufw_rules_allow(rules: &str, needed: &RangeInclusive<u16>) -> bool {
+pub fn ufw_rules(rules: &str, needed: &RangeInclusive<u16>) -> UfwRules {
     let any = |addr: &str| matches!(addr, "0.0.0.0/0" | "::/0");
-    let allowed = rules.lines().filter_map(|line| {
-        let f: Vec<&str> = line.strip_prefix("### tuple ###")?.split_whitespace().collect();
-        let (action, proto, dport, dst) = (*f.first()?, *f.get(1)?, *f.get(2)?, *f.get(3)?);
-        let (sport, src, dir) = (*f.get(4)?, *f.get(5)?, *f.last()?);
-        let unrestricted = any(src) && sport == "any" && any(dst) && dir == "in";
-        (matches!(action, "allow" | "limit") && matches!(proto, "udp" | "any") && unrestricted)
-            .then(|| ports(dport))
-    });
-    covers(allowed.flatten(), needed)
+    let (mut everywhere, mut scoped) = (Vec::new(), Vec::new());
+    for line in rules.lines() {
+        let Some(tuple) = line.strip_prefix("### tuple ###") else {
+            continue;
+        };
+        let tuple = tuple.split_once(" comment=").map_or(tuple, |(rule, _)| rule);
+        let f: Vec<&str> = tuple.split_whitespace().collect();
+        let (Some(action), Some(proto), Some(dport), Some(dst), Some(sport), Some(src), Some(dir)) = (
+            f.first(),
+            f.get(1),
+            f.get(2),
+            f.get(3),
+            f.get(4),
+            f.get(5),
+            f.last(),
+        ) else {
+            continue;
+        };
+        let action = action.split_once("_log").map_or(*action, |(a, _)| a);
+        if !matches!(action, "allow" | "limit") || !matches!(*proto, "udp" | "any") {
+            continue;
+        }
+        let unrestricted = any(*src) && *sport == "any" && any(*dst) && *dir == "in";
+        let list = if unrestricted { &mut everywhere } else { &mut scoped };
+        list.extend(ports(dport));
+    }
+    let mentions = |r: &RangeInclusive<u16>| r.start() <= needed.end() && needed.start() <= r.end();
+    if covers(everywhere.iter().cloned(), needed) {
+        UfwRules::Allow
+    } else if everywhere.iter().chain(&scoped).any(mentions) {
+        UfwRules::Maybe
+    } else {
+        UfwRules::Block
+    }
 }
 
 /// Reads `firewall-cmd --list-all`: the zone's name, and whether it lets UDP `needed` in.
@@ -170,11 +234,15 @@ pub fn firewalld_allows(list_all: &str, needed: &RangeInclusive<u16>) -> (String
 /// stable words are matched, and anything else (permitted, not listed yet, a signed app the
 /// Mac lets in by itself) gives none.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "macOS only"))]
-pub fn mac_blocker(global: &str, block_all: &str, app: &str) -> Option<Blocker> {
+///
+/// `--getappblocked` repeats the app's `path`, so only the words after it are read: a path
+/// such as `~/blocked/Veil.app` must not read as blocked.
+pub fn mac_blocker(global: &str, block_all: &str, answer: &str, path: &str) -> Option<Blocker> {
+    let answer = answer.rsplit_once(path).map_or(answer, |(_, after)| after);
     let (global, block_all, app) = (
         global.to_ascii_lowercase(),
         block_all.to_ascii_lowercase(),
-        app.to_ascii_lowercase(),
+        answer.to_ascii_lowercase(),
     );
     if !global.contains("enabled") || global.contains("disabled") {
         return None;
@@ -185,44 +253,42 @@ pub fn mac_blocker(global: &str, block_all: &str, app: &str) -> Option<Blocker> 
     (app.contains("blocked") && !app.contains("not blocked")).then_some(Blocker::MacBlocked)
 }
 
-/// What to show for `blocker` when the call port setting is `port` (0: not fixed).
-pub fn guide(blocker: &Blocker, port: u16) -> Guide {
+/// What to show for `blocker` when the host uses `ports`.
+pub fn guide(blocker: &Blocker, ports: Ports) -> Guide {
     const FIX_A_PORT: &str = "Set a fixed port in Settings > Connection, so there is one small \
                               range to allow, and Veil will give you the command.";
-    let range = fixed(port);
+    let range = fixed(ports);
     match blocker {
-        Blocker::Ufw { rules_read } => {
-            let why = if *rules_read {
+        Blocker::Ufw { sure } => {
+            let why = if *sure {
                 "ufw is on, and its rules do not let calls in."
             } else {
                 "ufw is on and drops calls Veil did not start, unless you have already allowed \
                  Veil's ports."
             };
             Guide {
-                note: if *rules_read {
+                note: if *sure {
                     "Your firewall blocks guests"
                 } else {
                     "Your firewall may block guests"
                 },
                 text: match &range {
-                    Some(r) => format!(
-                        "{why} To let guests in, allow UDP ports {} to {} with the command below.",
-                        r.start(),
-                        r.end()
-                    ),
+                    Some(r) => format!("{why} To let guests in, allow {} with the command below.", udp(r)),
                     None => format!("{why} {FIX_A_PORT}"),
                 },
-                command: range.map(|r| format!("sudo ufw allow {}:{}/udp", r.start(), r.end())),
+                command: range.map(|r| match r.start() == r.end() {
+                    true => format!("sudo ufw allow {}/udp", r.start()),
+                    false => format!("sudo ufw allow {}:{}/udp", r.start(), r.end()),
+                }),
             }
         }
         Blocker::Firewalld { zone } => Guide {
             note: "Your firewall may block guests",
             text: match &range {
                 Some(r) => format!(
-                    "firewalld's {zone} zone does not list UDP ports {} to {}, unless a service \
-                     or rule already allows them. To let guests in, run the command below.",
-                    r.start(),
-                    r.end()
+                    "firewalld's {zone} zone does not list {}, unless a service or rule \
+                     already allows it. To let guests in, run the command below.",
+                    udp(r)
                 ),
                 None => format!("firewalld's {zone} zone does not let calls in. {FIX_A_PORT}"),
             },
@@ -255,19 +321,28 @@ pub fn guide(blocker: &Blocker, port: u16) -> Guide {
     }
 }
 
+/// "UDP port P" or "UDP ports P to Q", for the guide.
+fn udp(r: &RangeInclusive<u16>) -> String {
+    if r.start() == r.end() {
+        format!("UDP port {}", r.start())
+    } else {
+        format!("UDP ports {} to {}", r.start(), r.end())
+    }
+}
+
 /// Asks this system's firewall. `None`: nothing found that blocks, or no way to tell.
 #[cfg(target_os = "linux")]
-pub fn check(port: u16) -> Option<Blocker> {
+pub fn check(ports: Ports) -> Option<Blocker> {
     let read = |path: &str| std::fs::read_to_string(path).ok();
-    let needed = needed(port);
+    let needed = needed(ports);
     if ufw_blocks(
         &read("/etc/ufw/ufw.conf").unwrap_or_default(),
         &read("/etc/default/ufw").unwrap_or_default(),
     ) {
-        return match read("/etc/ufw/user.rules") {
-            Some(rules) if ufw_rules_allow(&rules, &needed) => None,
-            Some(_) => Some(Blocker::Ufw { rules_read: true }),
-            None => Some(Blocker::Ufw { rules_read: false }),
+        return match read("/etc/ufw/user.rules").map(|rules| ufw_rules(&rules, &needed)) {
+            Some(UfwRules::Allow) => None,
+            Some(UfwRules::Block) => Some(Blocker::Ufw { sure: true }),
+            Some(UfwRules::Maybe) | None => Some(Blocker::Ufw { sure: false }),
         };
     }
     let tool = ["/usr/bin/firewall-cmd", "/bin/firewall-cmd"]
@@ -281,7 +356,7 @@ pub fn check(port: u16) -> Option<Blocker> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn check(_port: u16) -> Option<Blocker> {
+pub fn check(_ports: Ports) -> Option<Blocker> {
     const TOOL: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
     let global = run(TOOL, &["--getglobalstate"])?;
     let block_all = run(TOOL, &["--getblockall"]).unwrap_or_default();
@@ -294,11 +369,11 @@ pub fn check(_port: u16) -> Option<Blocker> {
         .to_string_lossy()
         .into_owned();
     let listed = run(TOOL, &["--getappblocked", &app]).unwrap_or_default();
-    mac_blocker(&global, &block_all, &listed)
+    mac_blocker(&global, &block_all, &listed, &app)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub fn check(_port: u16) -> Option<Blocker> {
+pub fn check(_ports: Ports) -> Option<Blocker> {
     None
 }
 
@@ -339,121 +414,4 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_ports_match_the_hosts_own_choice() {
-        assert_eq!(needed(7710), 7710..=7712);
-        assert_eq!(needed(65533), 65533..=65535);
-        // `next_port(65534, 2)` is 0: the forwarder takes any free port, so no range is fixed.
-        assert_eq!(fixed(65534), None);
-        assert_eq!(needed(65534), ANY_PORT);
-        assert_eq!(needed(0), ANY_PORT);
-    }
-
-    #[test]
-    fn ranges_together_cover_the_needed_ports() {
-        let n = 7710..=7712;
-        assert!(covers([7710..=7710, 7711..=7711, 7712..=7712], &n));
-        assert!(covers([7712..=7720, 7700..=7711], &n));
-        assert!(!covers([7710..=7710, 7712..=7712], &n), "7711 missing");
-        assert!(!covers([], &n));
-        assert!(covers(std::iter::once(0..=u16::MAX), &ANY_PORT));
-    }
-
-    #[test]
-    fn ufw_blocks_only_when_enabled_and_dropping() {
-        let on = "# comment\nENABLED=yes\nLOGLEVEL=low\n";
-        let drop = "DEFAULT_INPUT_POLICY=\"DROP\"\nDEFAULT_OUTPUT_POLICY=\"ACCEPT\"\n";
-        assert!(ufw_blocks(on, drop));
-        assert!(ufw_blocks(on, ""), "ufw's own default drops");
-        assert!(!ufw_blocks(on, "DEFAULT_INPUT_POLICY=\"ACCEPT\"\n"));
-        assert!(!ufw_blocks("ENABLED=no\n", drop));
-        assert!(!ufw_blocks("", drop), "not installed");
-    }
-
-    #[test]
-    fn ufw_rules_that_let_the_call_in() {
-        let n = needed(7710);
-        let ranged = "*filter\n### RULES ###\n\n\
-            ### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in\n\
-            -A ufw-user-input -p udp --dport 7710:7712 -j ACCEPT\n";
-        assert!(ufw_rules_allow(ranged, &n));
-        let listed = "### tuple ### allow udp 7710,7711 0.0.0.0/0 any 0.0.0.0/0 in\n\
-            ### tuple ### allow any 7712 ::/0 any ::/0 in\n";
-        assert!(ufw_rules_allow(listed, &n));
-        let one_card = "### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in_wlan0\n";
-        assert!(!ufw_rules_allow(one_card, &n), "guests may arrive on another interface");
-        let loopback = "### tuple ### allow udp 7710:7712 127.0.0.1 any 0.0.0.0/0 in\n";
-        assert!(!ufw_rules_allow(loopback, &n), "no guest reaches 127.0.0.1");
-        let lo = "### tuple ### allow udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in_lo\n";
-        assert!(!ufw_rules_allow(lo, &n));
-        let ssh = "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 OpenSSH - in\n";
-        assert!(!ufw_rules_allow(ssh, &n));
-        let tcp = "### tuple ### allow tcp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in\n";
-        assert!(!ufw_rules_allow(tcp, &n));
-        let lan_only = "### tuple ### allow udp 7710:7712 0.0.0.0/0 any 192.168.1.0/24 in\n";
-        assert!(!ufw_rules_allow(lan_only, &n), "guests come from anywhere");
-        let denied = "### tuple ### deny udp 7710:7712 0.0.0.0/0 any 0.0.0.0/0 in\n";
-        assert!(!ufw_rules_allow(denied, &n));
-        assert!(!ufw_rules_allow("", &n));
-    }
-
-    const WORKSTATION: &str = "FedoraWorkstation (default, active)\n  target: default\n  \
-        interfaces: wlp2s0\n  services: dhcpv6-client mdns samba-client ssh\n  \
-        ports: 1025-65535/udp 1025-65535/tcp\n  protocols: \n";
-    const PUBLIC: &str = "public (active)\n  target: default\n  services: ssh dhcpv6-client\n  \
-        ports: 7710/udp 7711/tcp\n";
-
-    #[test]
-    fn firewalld_lets_in_what_its_zone_ports_cover() {
-        assert_eq!(
-            firewalld_allows(WORKSTATION, &needed(0)),
-            ("FedoraWorkstation".into(), true)
-        );
-        assert!(firewalld_allows(WORKSTATION, &needed(7710)).1);
-        assert!(!firewalld_allows(PUBLIC, &needed(7710)).1, "7711-7712/udp are missing");
-        assert!(!firewalld_allows(PUBLIC, &needed(0)).1);
-        let open = "trusted (active)\n  target: ACCEPT\n  ports: \n";
-        assert_eq!(firewalld_allows(open, &needed(0)), ("trusted".into(), true));
-        assert!(firewalld_allows("work\n  ports: 7700-7800/udp\n", &needed(7710)).1);
-        let one_by_one = "public\n  ports: 7710/udp 7711/udp 7712/udp\n";
-        assert!(firewalld_allows(one_by_one, &needed(7710)).1);
-    }
-
-    #[test]
-    fn the_mac_firewall_warns_only_on_answers_it_knows() {
-        let on = "Firewall is enabled. (State = 1)\n";
-        let off = "Firewall is disabled. (State = 0)\n";
-        let all_off = "Firewall has block all state set to disabled.\n";
-        assert_eq!(mac_blocker(off, "Block all ENABLED!", "blocked"), None);
-        assert_eq!(mac_blocker(on, "Block all ENABLED!", ""), Some(Blocker::MacBlockAll));
-        assert_eq!(
-            mac_blocker(on, "Firewall is set to block all non-essential incoming connections", ""),
-            Some(Blocker::MacBlockAll)
-        );
-        let blocked = "The application /Applications/Veil.app is blocked from incoming connections.";
-        assert_eq!(mac_blocker(on, all_off, blocked), Some(Blocker::MacBlocked));
-        let fine = "The application /Applications/Veil.app is permitted to receive incoming connections.";
-        assert_eq!(mac_blocker(on, all_off, fine), None);
-        assert_eq!(mac_blocker(on, "Block all DISABLED!", ""), None, "not listed yet");
-        assert_eq!(mac_blocker(on, all_off, "something new"), None, "unrecognised");
-    }
-
-    #[test]
-    fn the_guide_names_the_exact_ports_and_no_placeholders() {
-        let g = guide(&Blocker::Ufw { rules_read: false }, 7710);
-        assert_eq!(g.command.as_deref(), Some("sudo ufw allow 7710:7712/udp"));
-        assert!(g.text.contains("unless you have already allowed"), "{}", g.text);
-        assert_eq!(guide(&Blocker::Ufw { rules_read: true }, 7710).note, "Your firewall blocks guests");
-        let g = guide(&Blocker::Firewalld { zone: "public".into() }, 7710);
-        assert!(g.command.unwrap_or_default().contains("--zone=public --add-port=7710-7712/udp"));
-        for port in [0, 65534] {
-            let g = guide(&Blocker::Ufw { rules_read: false }, port);
-            assert_eq!(g.command, None);
-            assert!(g.text.contains("fixed port") && !g.text.contains("PORT"), "{}", g.text);
-        }
-        assert_eq!(guide(&Blocker::MacBlocked, 7710).command, None);
-    }
-}
+mod tests;

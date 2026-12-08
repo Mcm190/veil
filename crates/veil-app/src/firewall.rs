@@ -25,7 +25,7 @@
 
 mod posix;
 
-pub use posix::guide;
+pub use posix::{Ports, guide};
 
 use std::sync::{Arc, Mutex};
 
@@ -49,10 +49,10 @@ pub enum State {
     /// No rule lets calls in on this kind of network.
     #[cfg_attr(not(windows), allow(dead_code, reason = "Windows firewall only"))]
     Blocked(Profile),
-    /// Linux or macOS: a firewall may drop guests' first packets. The port is the call port
-    /// checked (0: not fixed), for the guide.
+    /// Linux or macOS: a firewall may drop guests' first packets. The ports are those checked,
+    /// for the guide.
     #[cfg_attr(windows, allow(dead_code, reason = "Linux and macOS firewalls only"))]
-    Closed(posix::Blocker, u16),
+    Closed(posix::Blocker, Ports),
     /// Waiting for the person to answer Windows' prompt.
     Asking,
     /// The check or the change did not work; the text says why.
@@ -125,25 +125,25 @@ impl Firewall {
         *lock(&self.behind_rendezvous)
     }
 
-    /// Looks for a rule letting in the call `port` (0: not fixed) and its helpers. A check
+    /// Looks for a rule letting in the call's `ports`. A check
     /// already running is replaced, so its answer (perhaps for another port) is dropped. While
     /// Windows' prompt is open nothing starts: the change checks again when it ends.
-    pub fn check(&self, port: u16, ctx: &egui::Context) {
+    pub fn check(&self, ports: Ports, ctx: &egui::Context) {
         let Some(request) = self.start(State::Checking, false) else {
             return;
         };
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let state = sys::check(port);
+            let state = sys::check(ports);
             me.finish(request, state, &ctx);
         });
     }
 
     /// Checks before the host's pre-join screen. `behind_rendezvous`: a public rendezvous is
     /// set, so the warning waits for the call and shows only if that rendezvous is down.
-    pub fn check_for_host(&self, port: u16, behind_rendezvous: bool, ctx: &egui::Context) {
+    pub fn check_for_host(&self, ports: Ports, behind_rendezvous: bool, ctx: &egui::Context) {
         *lock(&self.behind_rendezvous) = behind_rendezvous;
-        self.check(port, ctx);
+        self.check(ports, ctx);
     }
 
     /// Asks Windows to add the rule for `profile`, then checks again.
@@ -154,7 +154,7 @@ impl Firewall {
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             let state = match sys::allow(profile) {
-                Ok(()) => sys::check(0),
+                Ok(()) => sys::check(Ports::default()),
                 Err(why) => State::Failed(why),
             };
             me.finish(request, state, &ctx);
@@ -293,7 +293,8 @@ mod sys {
     use std::process::{Command, Stdio};
 
     use super::{
-        Profile, State, allow_script, check_script, netsh_args, parse_check, system_program,
+        Ports, Profile, State, allow_script, check_script, netsh_args, parse_check,
+        system_program,
     };
 
     /// No console window flashes up for PowerShell.
@@ -330,7 +331,7 @@ mod sys {
     }
 
     /// The rule names the program, not ports, so the port does not matter here.
-    pub fn check(_port: u16) -> State {
+    pub fn check(_ports: Ports) -> State {
         let result = exe().and_then(|exe| powershell(&check_script(&exe)));
         match result {
             Ok(out) => match parse_check(&String::from_utf8_lossy(&out.stdout)) {
@@ -356,11 +357,11 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::{Profile, State, posix};
+    use super::{Ports, Profile, State, posix};
 
-    pub fn check(port: u16) -> State {
-        match posix::check(port) {
-            Some(blocker) => State::Closed(blocker, port),
+    pub fn check(ports: Ports) -> State {
+        match posix::check(ports) {
+            Some(blocker) => State::Closed(blocker, ports),
             None => State::Allowed,
         }
     }
@@ -414,7 +415,7 @@ mod tests {
     #[test]
     #[ignore = "runs PowerShell, ufw/firewalld or socketfilterfw to read the firewall"]
     fn firewall_check_reads_this_machines_rules() {
-        let state = sys::check(0);
+        let state = sys::check(Ports::default());
         println!("firewall: {state:?}");
         assert!(
             matches!(state, State::Allowed | State::Blocked(_) | State::Closed(..)),
@@ -444,7 +445,10 @@ mod tests {
     #[test]
     fn only_the_latest_request_publishes() {
         let (fw, ctx) = (Firewall::new(), egui::Context::default());
-        let closed = |port| State::Closed(posix::Blocker::Ufw { rules_read: true }, port);
+        let closed = |call| {
+            let ports = Ports::for_host(call, false, false);
+            State::Closed(posix::Blocker::Ufw { sure: true }, ports)
+        };
         let old = fw.start(State::Checking, false).unwrap_or_default();
         let new = fw.start(State::Checking, false).unwrap_or_default();
         fw.finish(old, closed(7710), &ctx);

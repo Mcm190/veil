@@ -184,8 +184,13 @@ impl VeilApp {
         // the check still runs and the call shows its answer then (`panels::host_status`).
         let config = self.connection.config();
         if host && !self.demo {
+            let ports = crate::firewall::Ports::for_host(
+                config.port,
+                config.rendezvous.is_some(),
+                config.forwarder.is_some(),
+            );
             self.firewall
-                .check_for_host(config.port, config.rendezvous.is_some(), &self.ctx);
+                .check_for_host(ports, config.rendezvous.is_some(), &self.ctx);
         } else {
             self.firewall.forget();
         }

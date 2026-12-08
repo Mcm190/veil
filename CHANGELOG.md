@@ -16,15 +16,22 @@ All notable changes to Veil. Dates are dd/mm/yyyy.
   and its relay is private, or IPv6 while the guest has none, the guest is asked to have the host turn on
   UPnP or forward a port. The Allow guests advice, which only helps a Windows host, is no
   longer given to guests.
+- **A host on a VPN is told why guests cannot reach them** (#186). When the computer's
+  traffic leaves through a full-tunnel VPN, a port on the home router can never let guests
+  in, because replies go out through the VPN. Veil now spots this from the routing table on
+  Windows, Linux and macOS, asks the router for nothing, and the Way in warning says to turn
+  the VPN off while hosting or use a public veil-node. Not yet tried with real VPNs.
 - **Linux and macOS hosts are told when their firewall may block guests** (#186). Before you
   host, Veil reads ufw or firewalld on Linux and the Application Firewall on macOS, read only.
   The pre-join screen then says "Your firewall may block guests" (or "blocks", when Veil can
-  read ufw's rules), "Your Mac blocks all incoming calls" or "Your Mac's firewall blocks Veil",
-  with what to change in the tooltip. On Linux, once a fixed port is set in Settings ›
-  Connection, a Copy command button gives the command for that port range. Veil changes
-  nothing and never runs `sudo`. Check again reads the firewall once more. With a
-  rendezvous set in Settings, the warning shows in the call's People panel only if that
-  rendezvous stops answering. Not yet tried on a real Linux machine or Mac.
+  read ufw's rules and none names the call's ports), "Your Mac blocks all incoming calls" or
+  "Your Mac's firewall blocks Veil", with what to change in the tooltip. On Linux, once a
+  fixed port is set in Settings › Connection, the screen shows the command for the ports the
+  call uses, with a Copy command button. Veil changes nothing and never runs `sudo`. Check
+  again reads the firewall once more. With a rendezvous set in Settings, the warning shows
+  in the call's People panel only if that rendezvous stops answering. This also applies to
+  Windows: the Allow guests button then moves from the pre-join screen to the People panel.
+  Not yet tried on a real Linux machine or Mac.
 - **macOS asks for Local Network access with a reason.** Veil.app now says why it talks to
   your router and to people on your network, which macOS 15 and later require. Not yet
   tried on a real Mac.

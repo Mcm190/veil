@@ -84,6 +84,10 @@ fn parse_route_get6(text: &str) -> Option<(Ipv6Addr, String)> {
         .filter(|i| !i.is_empty())
         .unwrap_or(scope)
         .to_string();
+    // No interface named anywhere: `ifconfig ""` would only fail.
+    if interface.is_empty() {
+        return None;
+    }
     Some((ip.parse().ok()?, interface))
 }
 
@@ -228,6 +232,7 @@ Persistent Routes:
         );
         assert_eq!(parse_route_get6("    gateway: fe80::1%en1\n").unwrap().1, "en1");
         assert_eq!(parse_route_get6("route: writing to routing socket: not in table\n"), None);
+        assert_eq!(parse_route_get6("    gateway: fe80::1\n"), None, "no interface named");
         let ifconfig = "en0: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n\
                         \tinet6 fe80::1c2a:b3ff:fe4d:5e6f%en0 prefixlen 64 secured scopeid 0xb \n\
                         \tinet6 2a00:23c5:1234:5600::7 prefixlen 64 autoconf secured \n\

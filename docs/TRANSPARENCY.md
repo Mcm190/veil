@@ -455,10 +455,12 @@ administrator rights. On Linux it reads `/etc/ufw/ufw.conf` and `/etc/default/uf
 runs `firewall-cmd --state` and `firewall-cmd --list-all` when `firewall-cmd` is in `/usr/bin`
 or `/bin`. On macOS it runs `/usr/libexec/ApplicationFirewall/socketfilterfw` with
 `--getglobalstate`, `--getblockall` and `--getappblocked` for Veil's own path. If guests may be
-blocked, the pre-join screen says so, its tooltip says what to change, and on Linux a "Copy
-command" button copies the command that allows Veil's ports. Veil changes nothing there itself
-and never runs `sudo`. With a rendezvous set in Settings > Connection, no check runs on any
-system: every connection then starts from your side. The code is
+blocked, the pre-join screen says so, its tooltip says what to change, and on Linux it shows
+the command that allows the ports your call uses, with a "Copy command" button. Veil changes
+nothing there itself and never runs `sudo`. With a rendezvous set in Settings > Connection,
+the check still runs on every system, but its result shows only if that rendezvous stops
+answering, in the call's People panel: while it answers, every connection starts from your
+side. The code is in `crates/veil-app/src/firewall.rs` and
 `crates/veil-app/src/firewall/posix.rs`.
 
 **Your router.** Off until you say yes: Veil asks once, before the first call you host, and

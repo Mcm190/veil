@@ -56,20 +56,14 @@ pub async fn discover(local: Ipv4Addr, gateway: Option<Ipv4Addr>) -> Result<Igd,
         .await
         .map_err(|e| format!("cannot open a socket: {e}"))?;
     for target in SEARCH_TARGETS {
-        socket
-            .send_to(search(SSDP, target).as_bytes(), SocketAddr::V4(SSDP))
-            .await
-            .map_err(|e| format!("cannot search the network: {e}"))?;
-        // The router answers a multicast search from its own address, which a stateful
-        // firewall on this machine (ufw, firewalld) does not see as a reply and drops. A
-        // search sent straight to the gateway (UPnP 1.1 unicast M-SEARCH) gets an answer that
-        // is a reply. Routers that ignore it still answer the multicast one (#186).
-        if let Some(gateway) = gateway {
-            let direct = SocketAddrV4::new(gateway, SSDP.port());
-            // A failed send leaves the multicast search, which already went out.
-            let _ = socket
-                .send_to(search(direct, target).as_bytes(), SocketAddr::V4(direct))
+        for to in destinations(gateway) {
+            let sent = socket
+                .send_to(search(to, target).as_bytes(), SocketAddr::V4(to))
                 .await;
+            // A failed direct send leaves the multicast search, which already went out.
+            if to == SSDP {
+                sent.map_err(|e| format!("cannot search the network: {e}"))?;
+            }
         }
     }
     let deadline = Instant::now() + SEARCH_TIME;
@@ -93,6 +87,17 @@ pub async fn discover(local: Ipv4Addr, gateway: Option<Ipv4Addr>) -> Result<Igd,
         }
     }
     Err(last)
+}
+
+/// Where each search goes: the network-wide multicast address, then the gateway itself.
+///
+/// The router answers a multicast search from its own address, which a stateful firewall on
+/// this machine (ufw, firewalld) does not see as a reply and drops. A search sent straight to
+/// the gateway (UPnP 1.1 unicast M-SEARCH) gets an answer that is a reply. Routers that
+/// ignore it still answer the multicast one (#186).
+fn destinations(gateway: Option<Ipv4Addr>) -> Vec<SocketAddrV4> {
+    let direct = gateway.map(|g| SocketAddrV4::new(g, SSDP.port()));
+    std::iter::once(SSDP).chain(direct).collect()
 }
 
 /// An SSDP search for `target` sent to `host`. MX (how long a multicast answer may wait) is
@@ -282,6 +287,13 @@ mod tests {
         let public = Ipv4Addr::new(81, 2, 69, 160);
         let far = b"HTTP/1.1 200 OK\r\nLOCATION: http://81.2.69.160:5000/d.xml\r\n\r\n";
         assert!(trusted_location(far, public, None).is_none(), "not local");
+    }
+
+    #[test]
+    fn the_search_also_goes_straight_to_a_known_gateway() {
+        let direct = SocketAddrV4::new(GATEWAY, 1900);
+        assert_eq!(destinations(Some(GATEWAY)), [SSDP, direct]);
+        assert_eq!(destinations(None), [SSDP]);
     }
 
     #[test]

@@ -55,6 +55,9 @@ For a desktop UI-only demo, build with `--features dev-ui`, set `VEIL_START=call
 `VEIL_DEV_NO_CAPTURE=1`. The latter keeps real camera/microphone capture off while inspecting
 layouts and simulated joins. Both variables are development features, ignored by normal builds.
 
+UI changes follow the shared UCSLabs UI guidelines (kept privately; ask a maintainer) and
+[Veil's profile](docs/design/profiles/veil.md). Cite rule IDs in reviews.
+
 CI runs the full workspace tests on Windows, Clippy on all three operating systems, and
 debug builds on Linux/macOS. The release workflow builds and packages optimised binaries.
 Normal CI does not run the ignored hardware or real-network tests.

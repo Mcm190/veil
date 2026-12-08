@@ -120,7 +120,7 @@ fn preview(app: &VeilApp, ui: &mut egui::Ui, width: f32) {
     } else if app.media.camera_error().is_some() {
         Some("Camera unavailable")
     } else if app.preview.is_none() {
-        Some("Starting cameraâ€¦")
+        Some("Starting camera…")
     } else {
         None
     };

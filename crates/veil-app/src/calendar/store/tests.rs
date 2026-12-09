@@ -31,6 +31,12 @@ fn a_held_recovery_lock_refuses_saves_but_allows_reading_the_calendar() {
     let kept = set_aside(dir, |path| fs::remove_file(path)).unwrap();
     drop(recovery);
 
+    assert!(
+        reader
+            .set_settings(settings.clone())
+            .unwrap_err()
+            .contains("reloaded")
+    );
     reader.set_settings(settings).unwrap();
     assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
     assert!(Store::open(Some(dir.to_owned())).settings.twelve_hour);
@@ -95,7 +101,38 @@ fn a_preserved_calendar_can_be_replaced_after_a_failed_unlink() {
     assert_eq!(fs::read(&source).unwrap(), b"corrupt");
     assert_eq!(fs::read(dir.join(&kept)).unwrap(), b"corrupt");
 
+    store.revision = Some(hash(b"corrupt")); // The snapshot backed up by recovery.
     store.set_settings(Settings::default()).unwrap();
-    assert!(matches!(read_calendar(dir), Ok(CalendarLoad::File(_))));
+    assert!(matches!(read_snapshot(dir).0, Ok(CalendarLoad::File(_))));
     assert_eq!(fs::read(dir.join(kept)).unwrap(), b"corrupt");
+}
+
+#[test]
+fn concurrent_stores_reload_before_retrying_instead_of_overwriting_meetings() {
+    use super::super::tests::{at, draft};
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = Store::open(Some(dir.path().into()));
+    let mut second = Store::open(Some(dir.path().into()));
+    let start = at(2026, 12, 7, 9, 0);
+    let x = first.put(None, &draft("First", start), "Max").unwrap();
+    let second_draft = draft("Second", start);
+    let problem = second.put(None, &second_draft, "Max").unwrap_err();
+    assert!(problem.contains("reloaded"));
+    assert_eq!(second.get(x).unwrap().title, "First");
+    let y = second.put(None, &second_draft, "Max").unwrap();
+    assert_ne!(x, y);
+    assert!(first.remove(x).unwrap_err().contains("reloaded"));
+    assert_eq!(first.len(), 2);
+    let saved = Store::open(Some(dir.path().into()));
+    assert_eq!(saved.get(x).unwrap().title, "First");
+    assert_eq!(saved.get(y).unwrap().title, "Second");
+}
+
+#[test]
+fn the_directory_lock_excludes_other_writers_and_releases_after_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = lock_directory(dir.path()).unwrap();
+    assert!(matches!(lock_directory(dir.path()), Err(why) if why.kind() == ErrorKind::WouldBlock));
+    drop(first);
+    assert!(lock_directory(dir.path()).is_ok());
 }

@@ -48,6 +48,7 @@ qrcodegen = "1.8.0"
 # The calendar (CAL-01): MailCraft's dates and time zones, its event model and its iCalendar
 # reader and writer, shared from UCSLabs/mailcraft rather than copied. Pinned to one commit;
 # deny.toml allows only that repository as a git source. MIT OR Apache-2.0.
+# Changing this revision also requires a calendar.json format-version bump and migration.
 mailcraft-time = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }
 mailcraft-model = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }
 mailcraft-ical = { git = "https://github.com/UCSLabs/mailcraft", rev = "c5ffad78315712c02678bc033efdf3ccddc36c85" }

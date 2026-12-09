@@ -1,6 +1,6 @@
 //! Find and dismiss reminders for scheduled meetings.
 
-use super::{Due, LATE, MAX_REMINDER, Store, hosting, sharing::occurrence_instants, zone};
+use super::{CAPSULE_LEAD, Due, LATE, Store, hosting, sharing::occurrence_instants, zone};
 use mailcraft_model::Id;
 use mailcraft_time::{Date, Timestamp, Zone};
 
@@ -46,13 +46,13 @@ impl Store {
 
     fn reminder_candidates(&self, minute: Timestamp, here: Zone) -> Vec<Candidate> {
         let from = here.wall(minute - LATE * 60).date;
-        let to = here.wall(minute + i64::from(MAX_REMINDER) * 60 + 59).date;
+        let to = here.wall(minute + i64::from(CAPSULE_LEAD) * 60 + 59).date;
         let mut candidates: Vec<_> = self
             .occurrences(from, to, here)
             .filter_map(|shown| {
                 let event = shown.event;
                 let at = shown.at;
-                let reminder = i64::from(event.reminder_minutes?) * 60;
+                let reminder = i64::from(event.reminder_minutes?.min(CAPSULE_LEAD)) * 60;
                 let (start, end) = occurrence_instants(event, at.day, (at.start, at.end), here);
                 let from = start - reminder;
                 let until = (start + LATE * 60).min((end - 1).max(start));

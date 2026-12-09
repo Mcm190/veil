@@ -13,15 +13,15 @@
 //!   expire and work once, so the host makes a fresh one when the meeting starts and sends it
 //!   then. An `.ics` file Veil writes says so in its description. A `veil:` link typed or
 //!   imported into notes is replaced with [`INVITE_REMOVED`] before it is kept.
-//! - Times are wall-clock times in this device's zone, as MailCraft keeps a local calendar.
+//! - Hosted meetings keep their original zone and are displayed in the current device zone.
 //! - Imported text is hostile: it is capped at [`MAX_ICS`] bytes and [`MAX_IMPORT`] events,
 //!   every text field is trimmed to a fixed length, and the reader never panics.
 //! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; a save that would pass the cap is
 //!   refused, so a saved file always loads again. One that does not load is set aside as
 //!   `calendar.json.bad` (or `.bad-2`, ...), never over an earlier copy; if it cannot be set
 //!   aside, nothing is saved over it.
-//! - A change is kept only once it is saved: when saving fails, the store goes back to what it
-//!   held and the caller gets the reason.
+//! - A change is kept only once it is saved. A conflicting write reloads the newer saved
+//!   calendar and asks the user to review it before trying again.
 //! - Nothing here touches the network.
 
 use std::collections::HashSet;
@@ -44,7 +44,9 @@ mod tests;
 mod review_tests;
 
 const FILE: &str = "calendar.json";
-const FILE_FORMAT_VERSION: u32 = 1;
+// This envelope embeds MailCraft's Event serde layout. Bump this version and add a
+// migration when changing the pinned MailCraft revision.
+const FILE_FORMAT_VERSION: u32 = 2;
 /// Maximum serialized size, independent of the meeting count limit.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// Most meetings kept.
@@ -63,6 +65,7 @@ pub const MAX_MINUTES: i64 = 24 * 60;
 const MAX_IMPORTED_MINUTES: i64 = 14 * MAX_MINUTES;
 /// How long a meeting may be offered as starting after it began, in minutes.
 const LATE: i64 = 10;
+const CAPSULE_LEAD: u32 = 5;
 /// MailCraft's time scales: the minutes one row of the hours stands for.
 pub const TIME_SCALES: [u8; 4] = [60, 30, 15, 10];
 /// The reminder choices, in minutes before the start.
@@ -145,10 +148,11 @@ struct CalendarFile {
     format_version: u32,
     settings: Settings,
     events: Vec<Event>,
+    received_reminders: std::collections::BTreeSet<Id>,
 }
 
 fn calendar_format_version() -> u32 {
-    FILE_FORMAT_VERSION
+    1 // Files with no version predate the versioned envelope.
 }
 
 /// One occurrence of a meeting in a range, with the meeting it is of.
@@ -182,15 +186,19 @@ pub struct Imported {
 pub struct Store {
     /// Set when saving could overwrite calendar data we did not load or preserve.
     blocked: Option<String>,
+    revision: Option<[u8; 32]>,
     dir: Option<PathBuf>,
     pub settings: Settings,
     events: Vec<Event>,
+    /// Meetings whose imported alarm the user has changed locally.
+    received_reminders: std::collections::BTreeSet<Id>,
     /// Why the file did not load or save; shown on the calendar.
     pub problem: Option<String>,
     /// Reminders dismissed this run, by meeting and day.
     dismissed: HashSet<(Id, Date)>,
     due_cache: Option<reminders::DueCache>,
     meeting_days_cache: store::MeetingDaysCache,
+    occurrence_cache: store::OccurrenceCache,
 }
 
 /// The displayed dates and times of the selected occurrence.

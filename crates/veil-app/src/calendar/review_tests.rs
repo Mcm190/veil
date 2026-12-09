@@ -25,11 +25,11 @@ fn a_zoned_series_moves_when_only_its_organizer_changes_clocks() {
     );
     assert!(
         store
-            .due_in(london.instant(after.add_minutes(-31)), london)
+            .due_in(london.instant(after.add_minutes(-6)), london)
             .is_empty()
     );
     assert_eq!(
-        store.due_in(london.instant(after.add_minutes(-30)), london)[0].start,
+        store.due_in(london.instant(after.add_minutes(-5)), london)[0].start,
         after
     );
 }
@@ -58,7 +58,7 @@ fn a_reactivated_import_gets_its_reminder_back_and_marks_its_day() {
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:review\r\nSUMMARY:Review\r\nORGANIZER:mailto:host@example.org\r\nDTSTART:20261207T100000\r\nDTEND:20261207T103000\r\nSTATUS:{status}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         )
     };
-    let now = here.instant(at(2026, 12, 7, 9, 50));
+    let now = here.instant(at(2026, 12, 7, 9, 55));
     let day = here.wall(now).date;
     assert!(store.days_with_meetings(day, day, here).is_empty());
 
@@ -112,7 +112,7 @@ fn only_a_saved_update_from_the_same_organizer_resets_dismissal() {
     assert_eq!(store.get(id).unwrap().start, start);
     store.dir = None;
     assert_eq!(store.import(update.as_bytes()).unwrap().updated, 1);
-    assert_eq!(store.due(zone().instant(start.add_minutes(30)))[0].id, id);
+    assert_eq!(store.due(zone().instant(start.add_minutes(55)))[0].id, id);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -239,14 +239,14 @@ fn an_organizer_can_reschedule_after_renaming_their_profile() {
 fn unsupported_versions_stay_in_place_even_if_their_event_shape_is_unknown() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join(FILE);
-    let future = br#"{"formatVersion":2,"events":{}}"#;
+    let future = br#"{"formatVersion":999,"events":{}}"#;
     std::fs::write(&path, future).unwrap();
     let mut store = Store::open(Some(scratch.path().to_owned()));
     assert!(
         store
             .set_settings(Settings::default())
             .unwrap_err()
-            .contains("format 2")
+            .contains("format 999")
     );
     assert_eq!(std::fs::read(&path).unwrap(), future);
     assert!(!scratch.path().join(format!("{FILE}.bad")).exists());
@@ -266,13 +266,13 @@ fn spring_forward_reminders_use_elapsed_minutes() {
     let new_york = Zone::named("America/New_York").unwrap();
     let utc = Zone::named("UTC").unwrap();
     let mut store = Store::open(None);
-    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:spring\r\nDTSTART:20260308T070500Z\r\nDTEND:20260308T073500Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:spring\r\nDTSTART:20260308T070300Z\r\nDTEND:20260308T073500Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     store.import_in(ics, new_york).unwrap();
-    let due_at = utc.instant(at(2026, 3, 8, 6, 50));
+    let due_at = utc.instant(at(2026, 3, 8, 6, 58));
     assert!(store.due_in(due_at - 1, new_york).is_empty());
     let due = store.due_in(due_at, new_york);
-    assert_eq!(due[0].starts_at - due_at, 15 * 60);
-    assert_eq!(due[0].start, at(2026, 3, 8, 3, 5));
+    assert_eq!(due[0].starts_at - due_at, 5 * 60);
+    assert_eq!(due[0].start, at(2026, 3, 8, 3, 3));
 }
 
 #[test]
@@ -378,4 +378,149 @@ fn today_includes_meetings_in_progress_without_reminders() {
         .map(|(shown, in_progress)| (shown.event.title.as_str(), in_progress))
         .collect();
     assert_eq!(remaining, [("Running", true), ("Later", false)]);
+}
+
+#[test]
+fn hosted_meetings_keep_their_instant_and_export_zone_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(Some(dir.path().into()));
+    let london = Zone::named("Europe/London").unwrap();
+    let new_york = Zone::named("America/New_York").unwrap();
+    let original = at(2026, 12, 7, 1, 30);
+    let instant = london.instant(original);
+    let id = store
+        .put_in(None, &draft("Review", original), "Max", london)
+        .unwrap();
+
+    let mut reopened = Store::open(Some(dir.path().into()));
+    let local = at(2026, 12, 6, 20, 30);
+    assert!(
+        reopened
+            .between_in(original.date, original.date, new_york)
+            .is_empty()
+    );
+    let shown = reopened.between_in(local.date, local.date, new_york);
+    assert_eq!(shown[0].at.start, local);
+    assert_eq!(
+        reopened.due_in(instant - 300, new_york)[0].starts_at,
+        instant
+    );
+    assert!(
+        reopened
+            .export_in(id, new_york)
+            .unwrap()
+            .contains("DTSTART;TZID=Europe/London:20261207T013000")
+    );
+
+    reopened
+        .put_in(Some(id), &draft("Renamed", local), "Max", new_york)
+        .unwrap();
+    assert_eq!(reopened.due_in(instant, new_york)[0].starts_at, instant);
+    assert!(
+        reopened
+            .export_in(id, new_york)
+            .unwrap()
+            .contains("DTSTART;TZID=Europe/London:20261207T013000")
+    );
+}
+
+#[test]
+fn a_counted_daily_series_reaches_the_current_view_and_respects_exceptions() {
+    let mut store = Store::open(None);
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:historic\r\nDTSTART:19000101T090000Z\r\nDTEND:19000101T100000Z\r\nRRULE:FREQ=DAILY;BYDAY=MO;COUNT=100000\r\nEXDATE:20261214T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, Zone::UTC).unwrap();
+    let monday = at(2026, 12, 7, 9, 0).date;
+    let dates = || {
+        store
+            .between_in(monday, monday.add_days(14), Zone::UTC)
+            .into_iter()
+            .map(|s| s.at.day)
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..2 {
+        assert_eq!(dates(), [monday, monday.add_days(14)]);
+    }
+    assert_eq!(
+        store.events[0].recurrence.as_ref().unwrap().count,
+        Some(100000)
+    );
+}
+
+#[test]
+fn an_import_over_the_event_limit_reports_that_it_was_truncated() {
+    use std::fmt::Write as _;
+    let mut ics = String::from("BEGIN:VCALENDAR\r\n");
+    for n in 0..=MAX_IMPORT {
+        write!(
+            ics,
+            "BEGIN:VEVENT\r\nUID:{n}\r\nDTSTART:20261207T090000Z\r\nEND:VEVENT\r\n"
+        )
+        .unwrap();
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    let mut store = Store::open(None);
+    let report = store.import_in(ics.as_bytes(), Zone::UTC).unwrap();
+    assert_eq!(report.added, MAX_IMPORT);
+    assert!(report.notes[0].contains("Only the first 200 meetings"));
+}
+
+#[test]
+fn an_export_sent_without_a_host_name_can_be_updated() {
+    let mut host = Store::open(None);
+    let mut guest = Store::open(None);
+    let start = at(2026, 12, 7, 9, 0);
+    let id = host.put(None, &draft("Initial", start), "").unwrap();
+    let first = host.export(id).unwrap();
+    assert!(first.contains("@veil.invalid"));
+    let legacy = first
+        .lines()
+        .filter(|line| !line.starts_with("ORGANIZER"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    guest.import(legacy.as_bytes()).unwrap();
+    host.put(Some(id), &draft("Updated", start.add_minutes(60)), "Max")
+        .unwrap();
+    assert_eq!(
+        guest
+            .import(host.export(id).unwrap().as_bytes())
+            .unwrap()
+            .updated,
+        1
+    );
+    assert_eq!(guest.events[0].title, "Updated");
+}
+
+#[test]
+fn a_received_alarm_override_survives_reopen_and_imported_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut guest = Store::open(Some(dir.path().into()));
+    let mut host = Store::open(None);
+    let start = at(2026, 12, 7, 9, 0);
+    let host_id = host.put(None, &draft("Review", start), "Max").unwrap();
+    guest
+        .import(host.export(host_id).unwrap().as_bytes())
+        .unwrap();
+    let id = guest.events[0].id;
+    guest.set_received_reminder(id, None).unwrap();
+    let mut guest = Store::open(Some(dir.path().into()));
+    host.put(
+        Some(host_id),
+        &draft("Rescheduled", start.add_minutes(60)),
+        "Max",
+    )
+    .unwrap();
+    assert_eq!(
+        guest
+            .import(host.export(host_id).unwrap().as_bytes())
+            .unwrap()
+            .updated,
+        1
+    );
+    let event = guest.get(id).unwrap();
+    assert_eq!(event.title, "Rescheduled");
+    assert_eq!(event.reminder_minutes, None);
+    guest.set_received_reminder(id, Some(0)).unwrap();
+    let starts = zone().instant(start.add_minutes(60));
+    assert!(guest.due(starts - 1).is_empty());
+    assert_eq!(guest.due(starts)[0].id, id);
 }

@@ -4,43 +4,37 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui, vec2};
 use mailcraft_model::Id;
-use mailcraft_time::{Date, Timestamp};
+use mailcraft_time::{Date, Timestamp, Zone};
 
 use super::{T, begin, go_to, mix, open_details};
 use crate::app::{Screen, VeilApp};
-use crate::calendar::{self, Due};
+use crate::calendar::{self, Due, Shown, Store};
 use crate::icons::Icon;
+use crate::screens::{dialog, home};
 use crate::theme;
 use crate::widgets::{self, Tone};
 
-pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32) {
+/// Returns whether the Home name field should take focus.
+pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32) -> bool {
     if !matches!(app.screen, Screen::Home) {
-        return;
+        return false;
     }
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let now = mailcraft_time::now();
     let here = calendar::zone();
     let due = app.calendar.due(now).into_iter().next();
     let mut selected = None;
+    let mut focus_name = false;
     ui.add_space(8.0);
     ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.set_width(width);
         if let Some(due) = &due {
-            capsule(app, ui, now, due);
+            focus_name = capsule(app, ui, now, due);
             if !matches!(app.screen, Screen::Home) {
                 return;
             }
         }
-        let meetings = app
-            .calendar
-            .remaining_today(now, here)
-            .filter(|(meeting, _)| {
-                due.as_ref()
-                    .is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
-            });
-        let today = here.wall(now).date;
-        let capsule_is_today = due.as_ref().is_some_and(|due| due.start.date == today);
-        let meetings: Vec<_> = meetings.take(3 - usize::from(capsule_is_today)).collect();
+        let meetings = home_rows(&app.calendar, now, here, due.as_ref());
         ui.horizontal(|ui| {
             if !meetings.is_empty() {
                 ui.label(RichText::new("Today").small().color(T.dim));
@@ -75,6 +69,22 @@ pub(in crate::screens) fn home_today(app: &mut VeilApp, ui: &mut Ui, width: f32)
     if let Some((id, day, date)) = selected {
         open_meeting(app, id, day, date);
     }
+    focus_name
+}
+
+fn home_rows<'a>(
+    calendar: &'a Store,
+    now: Timestamp,
+    here: Zone,
+    due: Option<&Due>,
+) -> Vec<(Shown<'a>, bool)> {
+    calendar
+        .remaining_today(now, here)
+        .filter(|(meeting, _)| {
+            due.is_none_or(|due| (due.id, due.day) != (meeting.event.id, meeting.at.day))
+        })
+        .take(3 - usize::from(due.is_some()))
+        .collect()
 }
 
 fn open_meeting(app: &mut VeilApp, id: Id, day: Date, date: Date) {
@@ -91,35 +101,146 @@ pub(super) fn calendar_capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp) -
     Some(due)
 }
 
-fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CapsuleAction {
+    Start,
+    Join,
+}
+
+impl CapsuleAction {
+    fn for_meeting(due: &Due) -> Self {
+        if due.hosting { Self::Start } else { Self::Join }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::Join => "Join",
+        }
+    }
+}
+
+fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) -> bool {
+    let mut focus_name = false;
     egui::Frame::new()
         .fill(mix(T.surface, T.accent, 0.20))
         .corner_radius(18)
         .inner_margin(egui::Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, Icon::Close, "Dismiss meeting reminder").clicked() {
-                    app.calendar.dismiss(due.id, due.day);
-                }
-                let label = if due.hosting { "Start" } else { "Join" };
-                if widgets::pill_sized(ui, None, label, Tone::Primary, 60.0, 30.0).clicked() {
-                    if due.hosting {
-                        begin(app, due.id, due.day, None);
-                    } else {
-                        open_meeting(app, due.id, due.day, due.start.date);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 0.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    if widgets::icon_button(ui, Icon::Close, "Dismiss meeting reminder").clicked() {
+                        app.calendar.dismiss(due.id, due.day);
                     }
-                }
-                let when = countdown(due.starts_at, now);
-                ui.label(RichText::new(when).small().color(T.dim));
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&due.title).font(theme::bold(12.0)))
-                            .truncate(),
-                    )
-                    .on_hover_text(&due.title);
-                });
-            });
+                    let action = CapsuleAction::for_meeting(due);
+                    if widgets::pill_sized(ui, None, action.label(), Tone::Quiet, 60.0, 30.0)
+                        .clicked()
+                    {
+                        match action {
+                            CapsuleAction::Start => {
+                                begin(app, due.id, due.day, None);
+                                focus_name = matches!(app.screen, Screen::Home)
+                                    && app.name.trim().is_empty();
+                            }
+                            CapsuleAction::Join => {
+                                app.calendar_view.quick_join = Some(QuickJoin {
+                                    id: due.id,
+                                    day: due.day,
+                                    invite: String::new(),
+                                    problem: None,
+                                    focus: true,
+                                });
+                            }
+                        }
+                    }
+                    let when = countdown(due.starts_at, now);
+                    ui.label(RichText::new(when).small().color(T.dim));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&due.title).font(theme::bold(12.0)))
+                                .truncate(),
+                        )
+                        .on_hover_text(&due.title);
+                    });
+                },
+            );
         });
+    focus_name
+}
+
+pub(super) struct QuickJoin {
+    id: Id,
+    day: Date,
+    invite: String,
+    problem: Option<String>,
+    focus: bool,
+}
+
+/// Takes the host's fresh invitation directly from the reminder.
+pub(in crate::screens) fn show_quick_join(app: &mut VeilApp, ctx: &egui::Context) {
+    let Some(mut join) = app.calendar_view.quick_join.take() else {
+        return;
+    };
+    let Some(event) = app.calendar.get(join.id) else {
+        return;
+    };
+    let width = dialog::width(ctx.content_rect().width(), 420.0);
+    let mut submit = false;
+    let name = &mut app.name;
+    let open = dialog::show(ctx, "calendar-quick-join", "Join meeting", width, |ui| {
+        ui.label(RichText::new(&event.title).font(theme::bold(14.0)));
+        if name.trim().is_empty() || join.problem.as_deref() == Some("Enter your name first.") {
+            let label = ui.label("Your name");
+            ui.add(
+                egui::TextEdit::singleline(name)
+                    .char_limit(veil_call::app_msg::MAX_NAME_CHARS)
+                    .desired_width(width),
+            )
+            .labelled_by(label.id);
+        }
+        let label = ui.label("Invite link from the host");
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut join.invite)
+                    .hint_text("Paste the link they send when it starts (veil:...)")
+                    .desired_width(width),
+            )
+            .labelled_by(label.id);
+        if std::mem::take(&mut join.focus) {
+            field.request_focus();
+        }
+        submit = ui
+            .add_enabled_ui(!join.invite.trim().is_empty(), |ui| {
+                widgets::pill(ui, Some(Icon::Link), "Join", Tone::Primary, width)
+            })
+            .inner
+            .clicked()
+            || (field.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                && !join.invite.trim().is_empty());
+        if let Some(problem) = &join.problem {
+            ui.label(RichText::new(problem).color(theme::DANGER_HOVER));
+        }
+    });
+    if !open {
+        return;
+    }
+    if submit {
+        if app.name.trim().is_empty() {
+            join.problem = Some(String::from("Enter your name first."));
+        } else {
+            match home::check_invite(&join.invite) {
+                Ok(invite) => {
+                    begin(app, join.id, join.day, Some(invite));
+                    return;
+                }
+                Err(problem) => join.problem = Some(problem),
+            }
+        }
+    }
+    app.calendar_view.quick_join = Some(join);
 }
 
 pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
@@ -127,7 +248,7 @@ pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
         return;
     }
     let now = mailcraft_time::now();
-    // Starting a scheduled call dismisses its own reminder in `begin`.
+    // Starting a scheduled call dismisses its own reminder after pre-join.
     ui.ctx().request_repaint_after(Duration::from_secs(15));
     let Some(due) = app.calendar.due(now).into_iter().next() else {
         return;
@@ -176,8 +297,63 @@ fn countdown(starts_at: Timestamp, now: Timestamp) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::countdown;
+    use super::*;
+    use crate::calendar::Draft;
+    use mailcraft_time::DateTime;
+
+    #[test]
+    fn home_counts_tomorrows_capsule_and_chooses_start_or_join() {
+        let here = calendar::zone();
+        let day = Date::new(2026, 12, 7).unwrap();
+        let midnight = DateTime::at_midnight(day.add_days(1));
+        let now = here.instant(midnight) - 60;
+        let mut store = Store::open(None);
+        for title in ["First", "Second", "Third"] {
+            store
+                .put(
+                    None,
+                    &Draft {
+                        title: title.into(),
+                        start: midnight.add_minutes(-30),
+                        minutes: 60,
+                        people: Vec::new(),
+                        notes: String::new(),
+                        reminder: None,
+                    },
+                    "Max",
+                )
+                .unwrap();
+        }
+        assert_eq!(home_rows(&store, now, here, None).len(), 3);
+        let next = store
+            .put(
+                None,
+                &Draft {
+                    title: String::from("After midnight"),
+                    start: midnight,
+                    minutes: 30,
+                    people: Vec::new(),
+                    notes: String::new(),
+                    reminder: Some(5),
+                },
+                "Max",
+            )
+            .unwrap();
+        let due = store.due(now).remove(0);
+        assert_eq!(due.id, next);
+        assert_eq!(due.start.date, day.add_days(1));
+        assert_eq!(home_rows(&store, now, here, Some(&due)).len(), 2);
+        assert_eq!(CapsuleAction::for_meeting(&due), CapsuleAction::Start);
+
+        let mut guest = Store::open(None);
+        guest
+            .import(store.export(next).unwrap().as_bytes())
+            .unwrap();
+        let due = guest.due(now).remove(0);
+        assert_eq!(CapsuleAction::for_meeting(&due), CapsuleAction::Join);
+    }
 
     #[test]
     fn countdown_uses_units_that_fit_the_time_remaining() {

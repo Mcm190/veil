@@ -1,6 +1,6 @@
 //! File chooser integration for iCalendar interchange.
 
-use std::{thread, time::Duration};
+use std::{path::PathBuf, thread, time::Duration};
 
 use crate::app::VeilApp;
 use eframe::egui;
@@ -91,14 +91,18 @@ pub(super) fn poll_export(view: &mut View, ctx: &egui::Context) {
                 return;
             }
             Some(Outcome::SavePath(path)) => {
+                let (path, confirmed) = export_path(path);
                 let worker =
                     thread::Builder::new()
                         .name("calendar-export".into())
                         .spawn(
-                            move || match crate::json_file::write_path(&path, ics.as_bytes()) {
+                            move || match crate::json_file::write_path(&path, ics.as_bytes(), confirmed) {
                                 Ok(()) => format!(
                                     "Saved {}. Send it to the people in the meeting.",
                                     path.display()
+                                ),
+                                Err(why) if !confirmed => format!(
+                                    "The file could not be saved: {why}. Choose a filename ending in .ics in the save dialog."
                                 ),
                                 Err(why) => format!("The file could not be saved: {why}"),
                             },
@@ -132,6 +136,22 @@ pub(super) fn poll_export(view: &mut View, ctx: &egui::Context) {
     } else {
         view.notice = Some(note);
     }
+}
+
+/// The Linux portal can return a name with no .ics suffix. Appending one changes the
+/// destination, so publication must not overwrite a file at the unconfirmed path.
+fn export_path(path: PathBuf) -> (PathBuf, bool) {
+    if cfg!(target_os = "linux")
+        && !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ics"))
+        && let Some(file_name) = path.file_name()
+    {
+        let mut name = file_name.to_os_string();
+        name.push(".ics");
+        return (path.with_file_name(name), false);
+    }
+    (path, true)
 }
 
 pub(super) fn start_import(view: &mut View) {

@@ -83,14 +83,18 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             ui.add_space(GAP);
             ui.label(RichText::new("New meetings").font(theme::bold(14.0)));
             ui.horizontal(|ui| {
-                ui.label("Reminder");
+                let label = ui.label("Reminder");
                 reminder_combo(
                     ui,
                     "calendar-default-reminder",
+                    label.id,
                     &mut draft.default_reminder,
                     160.0,
                 );
             });
+            ui.label(RichText::new(
+                "Veil shows call reminders up to five minutes before the meeting. Calendar files keep the selected alarm time.",
+            ).small().color(MUTED));
         });
         let (left, right) = dialog::pair(
             ui,
@@ -131,7 +135,7 @@ fn hour_combo(
 ) {
     let label = |h| {
         if h == 24 {
-            String::from("24:00")
+            format!("{} (next day)", mailcraft_time::time_short(0, 0, twelve))
         } else {
             mailcraft_time::time_short(h, 0, twelve)
         }

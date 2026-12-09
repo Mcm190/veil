@@ -53,8 +53,8 @@ fn the_reminder_shows_from_its_time_until_shortly_after_the_start() {
     let id = store
         .put(None, &draft("Review", at(2026, 12, 7, 10, 0)), "Max")
         .unwrap();
-    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 44))).is_empty());
-    let due = store.due(zone().instant(at(2026, 12, 7, 9, 45)));
+    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 54))).is_empty());
+    let due = store.due(zone().instant(at(2026, 12, 7, 9, 55)));
     assert_eq!(due.len(), 1);
     assert_eq!((due[0].id, due[0].hosting), (id, true));
     assert_eq!(store.due(zone().instant(at(2026, 12, 7, 10, 10))).len(), 1);
@@ -64,7 +64,7 @@ fn the_reminder_shows_from_its_time_until_shortly_after_the_start() {
             .is_empty()
     );
     store.dismiss(id, Date::new(2026, 12, 7).unwrap());
-    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 50))).is_empty());
+    assert!(store.due(zone().instant(at(2026, 12, 7, 9, 57))).is_empty());
 }
 
 #[test]
@@ -328,19 +328,22 @@ fn a_deleted_meetings_dismissals_do_not_pass_to_the_next() {
     store.remove(id).unwrap();
     let again = store.put(None, &draft("Second", start), "Max").unwrap();
     assert_eq!(again, id, "the id is given again");
-    assert_eq!(store.due(zone().instant(at(2026, 12, 7, 9, 50))).len(), 1);
+    assert_eq!(store.due(zone().instant(at(2026, 12, 7, 9, 57))).len(), 1);
 }
 
 #[test]
-fn a_reminder_days_ahead_comes_due() {
+fn an_imported_alarm_days_ahead_only_displays_near_the_meeting() {
     let mut store = Store::open(None);
-    let mut plan = draft("Offsite", at(2026, 12, 10, 9, 0));
-    plan.reminder = None;
-    let id = store.put(None, &plan, "Max").unwrap();
-    store.events[0].reminder_minutes = Some(3 * 24 * 60);
-    let due = store.due(zone().instant(at(2026, 12, 7, 9, 0)));
-    assert_eq!(due.len(), 1);
-    assert_eq!(due[0].id, id);
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:offsite\r\nDTSTART:20261210T090000Z\r\nDTEND:20261210T093000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, Zone::UTC).unwrap();
+    let start = Zone::UTC.instant(at(2026, 12, 10, 9, 0));
+    assert_eq!(store.events[0].reminder_minutes, Some(1440));
+    assert!(store.due_in(start - 24 * 60 * 60, Zone::UTC).is_empty());
+    assert!(store.due_in(start - 301, Zone::UTC).is_empty());
+    assert_eq!(
+        store.due_in(start - 300, Zone::UTC)[0].id,
+        store.events[0].id
+    );
 }
 
 #[test]
@@ -401,19 +404,23 @@ fn the_invitation_uses_the_occurrence_on_a_clock_time_repeated_in_autumn() {
     let london = Zone::named("Europe/London").unwrap();
     let start = at(2026, 10, 25, 1, 30);
     let id = store
-        .put(None, &draft("Before the clocks change", start), "Max")
+        .put_in(
+            None,
+            &draft("Before the clocks change", start),
+            "Max",
+            london,
+        )
         .unwrap();
     let on_change = store.invitation_in(id, start.date, london).unwrap();
     assert!(on_change.contains("Europe/London, UTC+01:00"));
 
-    store.events[0].start_repeated = true;
+    let second = Zone::UTC.instant(start);
+    store.events[0].set_instants(second, second + 30 * 60, &|ts| london.offset_at(ts));
     let second_occurrence = store.invitation_in(id, start.date, london).unwrap();
     assert!(second_occurrence.contains("Europe/London, UTC+00:00"));
 
-    let after_change = store
-        .invitation_in(id, start.date.add_days(1), london)
-        .unwrap();
-    assert!(after_change.contains("Europe/London, UTC+00:00"));
+    let same_meeting = store.invitation_in(id, start.date, Zone::UTC).unwrap();
+    assert!(same_meeting.contains("01:30 – 02:00 (UTC+00:00)"));
 }
 
 #[test]
@@ -423,7 +430,7 @@ fn a_changed_reminder_lead_time_brings_a_dismissed_reminder_back() {
     let meeting = draft("Review", start);
     let id = store.put(None, &meeting, "Max").unwrap();
     store.dismiss(id, start.date);
-    let earlier = zone().instant(at(2026, 12, 7, 9, 35));
+    let earlier = zone().instant(at(2026, 12, 7, 9, 55));
     assert!(store.due(earlier).is_empty());
 
     let same_lead = Draft {
@@ -432,7 +439,7 @@ fn a_changed_reminder_lead_time_brings_a_dismissed_reminder_back() {
     };
     store.put(Some(id), &same_lead, "Max").unwrap();
     assert!(
-        store.due(zone().instant(at(2026, 12, 7, 9, 50))).is_empty(),
+        store.due(zone().instant(at(2026, 12, 7, 9, 57))).is_empty(),
         "a title change keeps the dismissal"
     );
 

@@ -131,6 +131,7 @@ pub(super) fn track_help(response: &egui::Response, help: HomeHelp, state: &mut 
 }
 
 pub fn show(app: &mut VeilApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
     if let Some(Err(problem)) = app.log_opener.poll() {
         app.home_error = Some(problem);
     }
@@ -232,6 +233,9 @@ pub fn show(app: &mut VeilApp, ui: &mut egui::Ui) {
                 }
             });
         });
+    if matches!(app.screen, crate::app::Screen::Home) {
+        super::calendar::show_quick_join(app, &ctx);
+    }
 }
 
 pub(super) fn helper_text(ui: &mut egui::Ui, help: HomeHelp) {
@@ -266,7 +270,9 @@ fn home_form(
             track_form_help(&label, HomeHelp::Name, help, show_tooltips);
             ui.add_space(12.0);
             start_section(app, ui, help, show_tooltips);
-            super::calendar::home_today(app, ui, ui.available_width().min(420.0));
+            if super::calendar::home_today(app, ui, ui.available_width().min(420.0)) {
+                name.request_focus();
+            }
             ui.add_space(20.0);
             ui.separator();
             ui.add_space(12.0);

@@ -298,3 +298,39 @@ fn week_numbers_match_the_iso_week_whatever_the_first_day() {
     assert_eq!(week_number(d(2026, 12, 28)), 53, "2026 has 53 weeks");
     assert_eq!(week_number(d(2027, 1, 3)), 1, "Sunday start, the new year");
 }
+
+#[test]
+fn a_free_calendar_slot_can_be_opened_with_the_keyboard() {
+    let ctx = egui::Context::default();
+    let day = d(2026, 12, 7);
+    let settings = Settings::default();
+    let mut view = View::default();
+    let mut selection = None;
+    let mut frame = |key: Vec<egui::Key>| {
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, 480.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                selection = grid::show(&mut view, &settings, ui, &[day], &[]).or(selection.take());
+            },
+        );
+        output.textures_delta.clear();
+    };
+    frame(Vec::new());
+    frame(vec![egui::Key::Tab]);
+    frame(vec![egui::Key::Enter]);
+    assert!(matches!(selection, Some(grid::Selection::Slot(start)) if start.date == day));
+}

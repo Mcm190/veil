@@ -1,7 +1,7 @@
 //! The new and edit meeting form.
 
 use eframe::egui::{self, Align, Layout, RichText, TextEdit};
-use mailcraft_model::Id;
+use mailcraft_model::{Event, Id};
 use mailcraft_time::{Date, DateTime};
 
 use super::{field_label, reminder_combo};
@@ -26,6 +26,10 @@ pub(in crate::screens::calendar) struct Editor {
     reminder: Option<u32>,
     problem: Option<String>,
     focus_title: bool,
+    original: Option<Event>,
+    dirty: bool,
+    confirm_discard: bool,
+    month: Date,
 }
 
 pub(in crate::screens::calendar) fn open_editor(app: &mut VeilApp, start: DateTime) {
@@ -34,13 +38,17 @@ pub(in crate::screens::calendar) fn open_editor(app: &mut VeilApp, start: DateTi
         id: None,
         title: String::new(),
         date: start.date.iso(),
-        time: format!("{:02}:{:02}", start.hour, start.minute),
+        time: start.time_short(app.calendar.settings.twelve_hour),
         minutes: 30,
         people: String::new(),
         notes: String::new(),
         reminder: app.calendar.settings.default_reminder,
         problem: None,
         focus_title: true,
+        original: None,
+        dirty: false,
+        confirm_discard: false,
+        month: start.date.start_of_month(),
     });
 }
 
@@ -52,17 +60,25 @@ pub(super) fn edit(app: &mut VeilApp, id: Id) {
     else {
         return;
     };
+    let (start, _) = calendar::occurrence_times(event, event.start.date);
     let editor = Editor {
         id: Some(id),
         title: event.title.clone(),
-        date: event.start.date.iso(),
-        time: format!("{:02}:{:02}", event.start.hour, event.start.minute),
-        minutes: event.duration_minutes().clamp(5, calendar::MAX_MINUTES),
+        date: start.date.iso(),
+        time: start.time_short(app.calendar.settings.twelve_hour),
+        minutes: app
+            .calendar
+            .duration_minutes(event)
+            .clamp(5, calendar::MAX_MINUTES),
         people: calendar::people(event).join(", "),
         notes: event.description.clone(),
         reminder: event.reminder_minutes,
         problem: None,
         focus_title: false,
+        original: Some(event.clone()),
+        dirty: false,
+        confirm_discard: false,
+        month: start.date.start_of_month(),
     };
     app.calendar_view.open = None;
     app.calendar_view.editor = Some(editor);
@@ -82,10 +98,25 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     let twelve = app.calendar.settings.twelve_hour;
     let mut save = false;
     let mut cancel = false;
+    let mut discard = false;
     let Some(editor) = app.calendar_view.editor.as_mut() else {
         return;
     };
     let open = dialog::show(ctx, "calendar-editor", title, width, |ui| {
+        if editor.confirm_discard {
+            ui.label("Discard your unsaved changes to this meeting?");
+            let (keep, remove) = dialog::pair(
+                ui,
+                width,
+                dialog::Choice::new(None, "Keep editing", Tone::Primary),
+                dialog::Choice::new(None, "Discard draft", Tone::Quiet),
+            );
+            if keep.clicked() {
+                editor.confirm_discard = false;
+            }
+            discard = remove.clicked();
+            return;
+        }
         let label = field_label(ui, "Title");
         let title = ui
             .add(
@@ -95,6 +126,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                     .desired_width(width),
             )
             .labelled_by(label.id);
+        editor.dirty |= title.changed();
         if std::mem::take(&mut editor.focus_title) {
             title.request_focus();
         }
@@ -102,23 +134,19 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             let half = dialog::half(width);
             ui.vertical(|ui| {
                 ui.set_width(half);
-                let label = field_label(ui, "Date");
-                ui.add(
-                    TextEdit::singleline(&mut editor.date)
-                        .hint_text("YYYY-MM-DD")
-                        .desired_width(half),
-                )
-                .labelled_by(label.id);
+                editor.dirty |= date_picker(ui, editor, half);
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
                 let label = field_label(ui, "Start");
-                ui.add(
-                    TextEdit::singleline(&mut editor.time)
-                        .hint_text("HH:MM")
-                        .desired_width(half),
-                )
-                .labelled_by(label.id);
+                editor.dirty |= ui
+                    .add(
+                        TextEdit::singleline(&mut editor.time)
+                            .hint_text(if twelve { "9:30 AM" } else { "09:30" })
+                            .desired_width(half),
+                    )
+                    .labelled_by(label.id)
+                    .changed();
             });
         });
         let parsed = parse_start(&editor.date, &editor.time);
@@ -132,11 +160,12 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                 );
             });
         }
+        let old_options = (editor.minutes, editor.reminder);
         ui.horizontal(|ui| {
             let half = dialog::half(width);
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, "Length");
+                let label = field_label(ui, "Length");
                 egui::ComboBox::from_id_salt("calendar-length")
                     .width(half - 8.0)
                     .selected_text(mailcraft_time::duration_label(editor.minutes))
@@ -148,30 +177,43 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                                 mailcraft_time::duration_label(minutes),
                             );
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(label.id);
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
-                field_label(ui, "Reminder");
-                reminder_combo(ui, "calendar-reminder", &mut editor.reminder, half - 8.0);
+                let label = field_label(ui, "Reminder");
+                reminder_combo(
+                    ui,
+                    "calendar-reminder",
+                    label.id,
+                    &mut editor.reminder,
+                    half - 8.0,
+                );
             });
         });
+        editor.dirty |= old_options != (editor.minutes, editor.reminder);
         let label = field_label(ui, "People");
-        ui.add(
-            TextEdit::singleline(&mut editor.people)
-                .hint_text("Names, separated by commas")
-                .desired_width(width),
-        )
-        .labelled_by(label.id);
+        editor.dirty |= ui
+            .add(
+                TextEdit::singleline(&mut editor.people)
+                    .hint_text("Names, separated by commas")
+                    .desired_width(width),
+            )
+            .labelled_by(label.id)
+            .changed();
         let label = field_label(ui, "Notes");
-        ui.add(
-            TextEdit::multiline(&mut editor.notes)
-                .hint_text("Agenda, links, anything people need")
-                .char_limit(calendar::MAX_NOTES)
-                .desired_rows(4)
-                .desired_width(width),
-        )
-        .labelled_by(label.id);
+        editor.dirty |= ui
+            .add(
+                TextEdit::multiline(&mut editor.notes)
+                    .hint_text("Agenda, links, anything people need")
+                    .char_limit(calendar::MAX_NOTES)
+                    .desired_rows(4)
+                    .desired_width(width),
+            )
+            .labelled_by(label.id)
+            .changed();
         if let Some(problem) = &editor.problem {
             ui.label(RichText::new(problem).color(theme::DANGER_HOVER));
         }
@@ -184,8 +226,13 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         cancel = left.clicked();
         save = right.clicked();
     });
-    if cancel || !open {
+    if discard || ((cancel || !open) && !editor.dirty) {
         app.calendar_view.editor = None;
+        return;
+    }
+    if cancel || !open {
+        editor.confirm_discard = !editor.confirm_discard;
+        ctx.request_repaint();
         return;
     }
     if !save {
@@ -195,9 +242,11 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         return;
     };
     let Some(start) = parse_start(&editor.date, &editor.time) else {
-        editor.problem = Some(String::from(
-            "Enter the date as 2026-12-07 and the time as 09:30.",
-        ));
+        editor.problem = Some(if twelve {
+            String::from("Choose a date and enter a time such as 9:30 AM.")
+        } else {
+            String::from("Choose a date and enter a time such as 09:30.")
+        });
         return;
     };
     let draft = Draft {
@@ -209,11 +258,21 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         reminder: editor.reminder,
     };
     let id = editor.id;
+    if let Some(id) = id
+        && app.calendar.get(id) != editor.original.as_ref()
+    {
+        editor.problem = Some(String::from(
+            "This meeting changed elsewhere. Copy any edits you want to keep, then reopen the meeting.",
+        ));
+        return;
+    }
     match app.calendar.put(id, &draft, &app.name) {
         Ok(id) => {
             app.calendar_view.editor = None;
             go_to(&mut app.calendar_view, start.date, &app.calendar.settings);
-            open_details(app, id, start.date);
+            if let Some(event) = app.calendar.get(id) {
+                open_details(app, id, event.start.date);
+            }
         }
         Err(problem) => {
             if let Some(editor) = app.calendar_view.editor.as_mut() {
@@ -221,6 +280,75 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             }
         }
     }
+}
+
+fn date_picker(ui: &mut egui::Ui, editor: &mut Editor, width: f32) -> bool {
+    let selected = Date::parse_iso(&editor.date);
+    let label = field_label(ui, "Date");
+    let mut changed = false;
+    egui::ComboBox::from_id_salt("calendar-date")
+        .width(width - 8.0)
+        .height(360.0)
+        .selected_text(&editor.date)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("‹").on_hover_text("Previous month").clicked() {
+                    editor.month = editor.month.add_months(-1);
+                }
+                ui.label(editor.month.month_year());
+                if ui.button("›").on_hover_text("Next month").clicked() {
+                    editor.month = editor.month.add_months(1);
+                }
+            });
+            ui.spacing_mut().interact_size.y = 28.0;
+            egui::Grid::new("editor-month").show(ui, |ui| {
+                let first = editor.month.start_of_week(mailcraft_time::Weekday::Mon);
+                let weeks = first.days_until(editor.month.end_of_month()) / 7 + 1;
+                for weekday in mailcraft_time::Weekday::ALL {
+                    ui.label(weekday.short());
+                }
+                ui.end_row();
+                for row in 0..weeks {
+                    for col in 0..7 {
+                        let day = first.add_days(row * 7 + col);
+                        if day.start_of_month() == editor.month {
+                            let response =
+                                ui.selectable_label(selected == Some(day), day.day.to_string());
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    ui.is_enabled(),
+                                    day.long(),
+                                )
+                            });
+                            if response.clicked() {
+                                editor.date = day.iso();
+                                changed = true;
+                                ui.close();
+                            }
+                        } else {
+                            ui.label("");
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+            let iso = ui.label("Date (YYYY-MM-DD)");
+            if ui
+                .text_edit_singleline(&mut editor.date)
+                .labelled_by(iso.id)
+                .changed()
+            {
+                changed = true;
+                if let Some(day) = Date::parse_iso(&editor.date) {
+                    editor.month = day.start_of_month();
+                }
+            }
+        })
+        .response
+        .labelled_by(label.id);
+    changed
 }
 
 fn parse_start(date: &str, time: &str) -> Option<DateTime> {

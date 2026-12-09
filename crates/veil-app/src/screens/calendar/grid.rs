@@ -293,8 +293,7 @@ fn hour_grid(
     let mut clicked_slot = None;
     let mut clicked_event = None;
     area.show(ui, |ui| {
-        let (rect, background) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let top = rect.min.y;
         let painter = ui.painter().clone();
         let seen = ui.clip_rect();
@@ -360,6 +359,43 @@ fn hour_grid(
             painter.vline(cols.x(i), rect.y_range(), Stroke::new(1.0, T.border));
         }
 
+        // Place the slot targets first so the meeting buttons take precedence where they overlap.
+        let snap = scale.min(30);
+        for (i, day) in days.iter().enumerate() {
+            for minute in (0..DAY_MINUTES).step_by(snap as usize) {
+                let slot = Rect::from_min_max(
+                    pos2(cols.x(i), y_of(top, minute)),
+                    pos2(cols.x(i + 1), y_of(top, minute + snap)),
+                );
+                if !slot.intersects(seen) {
+                    continue;
+                }
+                let start = DateTime::at_midnight(*day).add_minutes(minute);
+                let label = format!(
+                    "New meeting, {}, {}",
+                    day.long(),
+                    start.time_short(settings.twelve_hour)
+                );
+                let response = calendar_button(
+                    ui,
+                    slot,
+                    ui.scope_id().with(("calendar-slot", day, minute)),
+                    &label,
+                );
+                if response.has_focus() {
+                    painter.rect_stroke(
+                        slot.shrink(1.0),
+                        3.0,
+                        Stroke::new(1.0, T.accent_text),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if response.clicked() {
+                    clicked_slot = Some(start);
+                }
+            }
+        }
+
         // The meetings, side by side where they overlap.
         for (i, day) in days.iter().enumerate() {
             let mut blocks: Vec<(&Shown<'_>, (i64, i64))> = shown
@@ -391,7 +427,11 @@ fn hour_grid(
                     block,
                     ui.scope_id()
                         .with(("calendar-block", item.event.id, item.at.day, *day)),
-                    &item.event.title,
+                    &format!(
+                        "{}. {}",
+                        item.event.title,
+                        blocks::when(item.at.start, item.at.end, false, settings.twelve_hour,)
+                    ),
                 );
                 let past = item.at.end <= now;
                 blocks::paint_block(
@@ -422,19 +462,6 @@ fn hour_grid(
             painter.circle_filled(pos2(cols.x(i), y), 4.0, T.accent);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(30));
-        }
-
-        // A click in an empty part of a day opens a new meeting at that time.
-        if background.clicked()
-            && let Some(pos) = background.interact_pointer_pos()
-            && pos.x >= cols.left
-        {
-            let i = ((pos.x - cols.left) / cols.width).floor() as usize;
-            if let Some(day) = days.get(i) {
-                let minute = (((pos.y - top) / hour_h * 60.0) as i64).clamp(0, DAY_MINUTES - 1);
-                let snapped = minute - minute.rem_euclid(scale.min(30));
-                clicked_slot = Some(DateTime::at_midnight(*day).add_minutes(snapped));
-            }
         }
     });
     clicked_event

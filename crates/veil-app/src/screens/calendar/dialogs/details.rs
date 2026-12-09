@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, TextEdit};
 
-use super::{editor::edit, field_label, reminder_label};
+use super::{editor::edit, field_label, reminder_combo, reminder_label};
 use crate::app::VeilApp;
 use crate::calendar;
 use crate::icons::Icon;
@@ -33,6 +33,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         Delete,
     }
     let mut act = Act::None;
+    let mut reminder = event.reminder_minutes;
     let view = &mut app.calendar_view;
     let name = &mut app.name;
     let open = dialog::show(ctx, "calendar-details", &event.title, width, |ui| {
@@ -54,7 +55,10 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         if !people.is_empty() {
             ui.label(RichText::new(format!("With: {}", people.join(", "))).color(MUTED));
         }
-        if let Some(reminder) = event.reminder_minutes {
+        if !hosting {
+            let label = field_label(ui, "Your reminder");
+            reminder_combo(ui, "received-reminder", label.id, &mut reminder, width);
+        } else if let Some(reminder) = event.reminder_minutes {
             ui.label(
                 RichText::new(format!("Reminder: {}", reminder_label(Some(reminder))))
                     .small()
@@ -123,8 +127,8 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         if save.clicked() {
             act = Act::Save;
         }
-        let delete_label = if view.confirm_delete {
-            "Click again to delete"
+        let delete_label = if event.recurrence.is_some() {
+            "Delete series"
         } else {
             "Delete"
         };
@@ -141,7 +145,20 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             {
                 act = Act::Delete;
             }
+            if view.confirm_delete && ui.link("Cancel").clicked() {
+                view.confirm_delete = false;
+            }
         });
+        if view.confirm_delete {
+            ui.label(
+                RichText::new(if event.recurrence.is_some() {
+                    "Click Delete series again to remove every occurrence from your calendar."
+                } else {
+                    "Click Delete again to remove this meeting from your calendar."
+                })
+                .color(MUTED),
+            );
+        }
         if let Some(notice) = &view.dialog_notice {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.label(RichText::new(notice).color(MUTED));
@@ -154,6 +171,13 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         view.confirm_delete = false;
         view.dialog_notice = None;
         view.ask_name = false;
+        return;
+    }
+    if reminder != event.reminder_minutes {
+        app.calendar_view.dialog_notice = match app.calendar.set_received_reminder(id, reminder) {
+            Ok(()) => Some(String::from("Reminder saved.")),
+            Err(problem) => Some(problem),
+        };
         return;
     }
     let said = match act {

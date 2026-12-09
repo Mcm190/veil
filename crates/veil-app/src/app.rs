@@ -245,6 +245,9 @@ impl VeilApp {
             you.muted = !self.want_mic;
             you.camera = self.want_camera;
         }
+        if let Some((id, day)) = self.calendar_view.pending_call.take() {
+            self.calendar.dismiss(id, day);
+        }
         self.remote.clear();
         self.screen = Screen::Call(Box::new(CallView::new(call, engine)));
         #[cfg(target_os = "android")]
@@ -332,6 +335,7 @@ impl VeilApp {
     }
 
     pub fn go_home(&mut self) {
+        self.calendar_view.pending_call = None;
         #[cfg(target_os = "android")]
         veil_media::ffi::android::call_active(false);
         self.stop_sharing();

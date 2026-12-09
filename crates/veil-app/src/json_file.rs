@@ -44,6 +44,15 @@ pub(crate) fn load_checked<T: DeserializeOwned>(
     name: &str,
     max: u64,
 ) -> Result<Option<T>, LoadError> {
+    read_bytes(dir, name, max)?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|e| LoadError::Invalid(format!("not valid settings: {e}")))
+        })
+        .transpose()
+}
+
+pub(crate) fn read_bytes(dir: &Path, name: &str, max: u64) -> Result<Option<Vec<u8>>, LoadError> {
     let file = match fs::File::open(dir.join(name)) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -56,9 +65,7 @@ pub(crate) fn load_checked<T: DeserializeOwned>(
     if bytes.len() as u64 > max {
         return Err(LoadError::Invalid(String::from("the file is too large")));
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|e| LoadError::Invalid(format!("not valid settings: {e}")))
+    Ok(Some(bytes))
 }
 
 /// Writes `value` to `dir/name`, creating `dir` if needed.
@@ -74,29 +81,35 @@ pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = dir.join(name);
     let prefix = stage_prefix(name.as_ref());
     clean_stale_stages(dir, name, &prefix);
-    publish(&path, bytes, &prefix)
+    publish(&path, bytes, &prefix, true)
 }
 
 /// Writes to an explicit path whose parent already exists, such as a chosen export path.
-pub fn write_path(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_path(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     let name = path
         .file_name()
         .ok_or_else(|| String::from("No file name was selected."))?;
-    publish(path, bytes, &stage_prefix(name))
+    publish(path, bytes, &stage_prefix(name), replace)
 }
 
-fn publish(path: &Path, bytes: &[u8], prefix: &str) -> Result<(), String> {
+fn publish(path: &Path, bytes: &[u8], prefix: &str, replace: bool) -> Result<(), String> {
     let (temp, mut file) = create_stage(path, prefix).map_err(|why| why.to_string())?;
     let written = file
         .write_all(bytes)
         // On disk before the rename, so a crash never leaves the name on an empty file.
         .and_then(|()| file.sync_all());
     drop(file);
-    if let Err(e) = written.and_then(|()| fs::rename(&temp, path)) {
+    let published = written.and_then(|()| {
+        if replace {
+            fs::rename(&temp, path)
+        } else {
+            fs::hard_link(&temp, path)
+        }
+    });
+    if !replace || published.is_err() {
         let _ = fs::remove_file(&temp);
-        return Err(e.to_string());
     }
-    Ok(())
+    published.map_err(|e| e.to_string())
 }
 
 fn create_stage(path: &Path, prefix: &str) -> std::io::Result<(PathBuf, fs::File)> {
@@ -259,6 +272,16 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfirmed_export_path_does_not_replace_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Review.ics");
+        write_path(&path, b"first", false).unwrap();
+        assert!(write_path(&path, b"second", false).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"first");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_confirmed_export_replaces_only_the_selected_path() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
@@ -271,7 +294,7 @@ mod tests {
         fs::write(&legacy, b"older sibling").unwrap();
         age_stage(&legacy);
         age_stage(&occupied);
-        write_path(&path, b"new").unwrap();
+        write_path(&path, b"new", true).unwrap();
         assert_eq!(fs::read(path).unwrap(), b"new");
         assert_eq!(fs::read(dir.join("Other.ics")).unwrap(), b"other");
         assert_eq!(fs::read(occupied).unwrap(), b"existing sibling");

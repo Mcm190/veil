@@ -44,7 +44,7 @@ fn reminder_label(reminder: Option<u32>) -> String {
     }
 }
 
-fn reminder_combo(ui: &mut Ui, id: &str, value: &mut Option<u32>, width: f32) {
+fn reminder_combo(ui: &mut Ui, id: &str, label: egui::Id, value: &mut Option<u32>, width: f32) {
     egui::ComboBox::from_id_salt(id)
         .width(width)
         .selected_text(reminder_label(*value))
@@ -53,5 +53,7 @@ fn reminder_combo(ui: &mut Ui, id: &str, value: &mut Option<u32>, width: f32) {
             for minutes in calendar::REMINDERS {
                 ui.selectable_value(value, Some(minutes), reminder_label(Some(minutes)));
             }
-        });
+        })
+        .response
+        .labelled_by(label);
 }

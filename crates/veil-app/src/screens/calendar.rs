@@ -19,7 +19,7 @@ use mailcraft_model::Id;
 use mailcraft_time::Date;
 use veil_security::short_invite::InviteLink;
 
-use crate::app::VeilApp;
+use crate::app::{Screen, VeilApp};
 use crate::calendar::{self, Settings};
 use crate::theme::{self, ACCENT, LINE, MUTED, TEXT};
 
@@ -32,7 +32,7 @@ mod reminder;
 mod side;
 
 use dialogs::Editor;
-pub(super) use reminder::{call_chip, home_today};
+pub(super) use reminder::{call_chip, home_today, show_quick_join};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -81,6 +81,9 @@ pub struct View {
     dialog_notice: Option<String>,
     /// Pre-join did not open for want of a name: the meeting dialog asks for one.
     ask_name: bool,
+    quick_join: Option<reminder::QuickJoin>,
+    /// A reminder is dismissed only after pre-join starts the call.
+    pub(crate) pending_call: Option<(Id, Date)>,
     importing: bool,
     saving: Option<files::Export>,
     /// The hours were scrolled to the working day for this scale.
@@ -103,6 +106,8 @@ impl Default for View {
             notice: None,
             dialog_notice: None,
             ask_name: false,
+            quick_join: None,
+            pending_call: None,
             importing: false,
             saving: None,
             scrolled_for: None,
@@ -221,6 +226,7 @@ pub fn show(app: &mut VeilApp, ui: &mut Ui) {
             }
         });
     dialogs::show(app, ui.ctx());
+    show_quick_join(app, ui.ctx());
 }
 
 pub fn poll_files(app: &mut VeilApp, ctx: &egui::Context) {
@@ -250,9 +256,7 @@ fn open_details(app: &mut VeilApp, id: Id, day: Date) {
     view.open = Some((id, day));
 }
 
-/// Opens pre-join for meeting `id` on `day`: to host it, or to join with `invite`. Its
-/// reminder is dismissed and the pasted link cleared only once pre-join has opened; when it
-/// does not (no name yet), the meeting's dialog shows why and asks for the name.
+/// Opens pre-join for a scheduled call. The call consumes its reminder after starting.
 fn begin(app: &mut VeilApp, id: Id, day: Date, invite: Option<InviteLink>) {
     let host = invite.is_none();
     if !host {
@@ -264,16 +268,24 @@ fn begin(app: &mut VeilApp, id: Id, day: Date, invite: Option<InviteLink>) {
         if !host {
             app.joining = None;
         }
+        if matches!(app.screen, Screen::Home) {
+            app.home_error = Some(problem);
+            return;
+        }
         app.nearby.stop();
         open_details(app, id, day);
-        go_to(&mut app.calendar_view, day, &app.calendar.settings);
+        let date = app
+            .calendar
+            .get(id)
+            .map_or(day, |event| calendar::occurrence_times(event, day).0.date);
+        go_to(&mut app.calendar_view, date, &app.calendar.settings);
         app.calendar_view.ask_name = app.name.trim().is_empty();
         app.calendar_view.dialog_notice = Some(problem);
         app.screen = crate::app::Screen::Calendar;
         return;
     }
-    app.calendar.dismiss(id, day);
     let view = &mut app.calendar_view;
+    view.pending_call = Some((id, day));
     view.open = None;
     view.invite.clear();
     view.ask_name = false;

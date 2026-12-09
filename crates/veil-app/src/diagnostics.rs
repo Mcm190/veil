@@ -134,7 +134,8 @@ impl Problem {
     pub fn call(error: &CallError) -> Self {
         use veil_net::control::RefuseReason as Refused;
         use veil_rendezvous::{Refusal, RendezvousError};
-        match error {
+        // A dial that tried every path is judged by the path that failed last.
+        match error.cause() {
             CallError::Net(e) => Self::net(e),
             CallError::Timeout | CallError::Stalled => Self::NoUdpReply,
             CallError::Rendezvous(RendezvousError::Net(e)) => Self::net(e),

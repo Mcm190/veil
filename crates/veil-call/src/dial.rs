@@ -13,6 +13,9 @@
 //! - Links from losing paths never open a control stream, and dropping them closes them, so
 //!   the peer routes only the winner.
 //! - A relay-only node uses only the relay, so the peer never learns its address.
+//! - When every path fails, each path's own error is kept ([`NoPath`]), so a log says which
+//!   paths were tried and why each failed. [`CallError::cause`] gives the last one, which is
+//!   what callers judged by before.
 //! - A punched dial goes only to a peer this node chose (the invite's host, or a member the
 //!   host's signed plan names), at the helper's addresses for it, filtered by the presence
 //!   task (`dial_back::punch_targets`).
@@ -23,6 +26,7 @@
 //! worked after [`RELAY_AFTER`] loses to the relay for that link. Move media to a better path
 //! during the call if relayed links prove common.
 
+use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -42,6 +46,37 @@ use crate::presence::Presence;
 const PUNCH_AFTER: Duration = Duration::from_secs(1);
 /// How long the other paths have before the relay is tried too.
 const RELAY_AFTER: Duration = Duration::from_secs(5);
+
+/// Every path to a peer failed. Holds each path's error, in the order the paths failed.
+#[derive(Debug)]
+pub struct NoPath(Vec<(Path, CallError)>);
+
+impl NoPath {
+    pub fn tried(&self) -> &[(Path, CallError)] {
+        &self.0
+    }
+
+    /// The error of the path that failed last.
+    pub fn last(&self) -> Option<&CallError> {
+        self.0.last().map(|(_, e)| e)
+    }
+}
+
+impl fmt::Display for NoPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no path worked")?;
+        for (i, (path, e)) in self.0.iter().enumerate() {
+            let name = match path {
+                Path::Direct => "direct",
+                Path::Punched => "hole punch",
+                Path::Relayed => "relay",
+                Path::Forwarder => "forwarder",
+            };
+            write!(f, "{} {name}: {e}", if i == 0 { ":" } else { ";" })?;
+        }
+        Ok(())
+    }
+}
 
 /// A dialled link and what keeps it running.
 pub(crate) struct Dialled {
@@ -83,17 +118,21 @@ pub(crate) async fn dial(
         let link = punch(node, &plan).await?;
         Ok(Dialled { link, via: None, path: Path::Punched })
     };
-    first_path(direct, punched, relayed).await
+    first_path(direct, punched, relayed)
+        .await
+        .map_err(|failed| CallError::NoPath(NoPath(failed)))
 }
 
-/// The first success of the three paths, each started as the module describes, or the last
-/// error once all have failed. A path's future does nothing until it is started.
+/// The first success of the three paths, each started as the module describes, or every
+/// path's error, in the order they failed, once all have. A path's future does nothing until
+/// it is started.
 async fn first_path<T, E>(
     direct: impl Future<Output = Result<T, E>>,
     punched: impl Future<Output = Result<T, E>>,
     relayed: impl Future<Output = Result<T, E>>,
-) -> Result<T, E> {
+) -> Result<T, Vec<(Path, E)>> {
     tokio::pin!(direct, punched, relayed);
+    let mut failed = Vec::new();
     let punch_at = sleep(PUNCH_AFTER);
     let relay_at = sleep(RELAY_AFTER);
     tokio::pin!(punch_at, relay_at);
@@ -102,18 +141,18 @@ async fn first_path<T, E>(
     loop {
         punch_on |= !direct_live;
         relay_on |= !direct_live && !punch_live;
-        let result = tokio::select! {
+        let (path, result) = tokio::select! {
             result = &mut direct, if direct_live => {
                 direct_live = false;
-                result
+                (Path::Direct, result)
             }
             result = &mut punched, if punch_live && punch_on => {
                 punch_live = false;
-                result
+                (Path::Punched, result)
             }
             result = &mut relayed, if relay_live && relay_on => {
                 relay_live = false;
-                result
+                (Path::Relayed, result)
             }
             () = &mut punch_at, if !punch_on => {
                 punch_on = true;
@@ -126,8 +165,10 @@ async fn first_path<T, E>(
         };
         match result {
             Ok(value) => return Ok(value),
-            Err(e) if !direct_live && !punch_live && !relay_live => return Err(e),
-            Err(_) => {}
+            Err(e) => failed.push((path, e)),
+        }
+        if !direct_live && !punch_live && !relay_live {
+            return Err(failed);
         }
     }
 }
@@ -218,7 +259,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_last_error_is_returned_when_all_fail() {
+    async fn every_error_is_returned_in_order_when_all_fail() {
         let s = Started::default();
         let lost = first_path(
             path(&s.direct, Some(1), Err("no direct")),
@@ -226,6 +267,34 @@ mod tests {
             path(&s.relayed, Some(1), Err("no relay")),
         )
         .await;
-        assert_eq!(lost, Err("no relay"));
+        assert_eq!(
+            lost,
+            Err(vec![
+                (Path::Direct, "no direct"),
+                (Path::Punched, "no punch"),
+                (Path::Relayed, "no relay"),
+            ])
+        );
+    }
+
+    #[test]
+    fn no_path_names_each_path_and_judges_by_the_last() {
+        let error = CallError::NoPath(NoPath(vec![
+            (Path::Direct, CallError::Net(NetError::Timeout)),
+            (Path::Punched, CallError::Net(NetError::NoAddresses)),
+            (Path::Relayed, CallError::Timeout),
+        ]));
+        let text = error.to_string();
+        let direct = CallError::Net(NetError::Timeout).to_string();
+        let punch = CallError::Net(NetError::NoAddresses).to_string();
+        assert_eq!(
+            text,
+            format!(
+                "no path worked: direct: {direct}; hole punch: {punch}; relay: {}",
+                CallError::Timeout
+            )
+        );
+        assert!(matches!(error.cause(), CallError::Timeout));
+        assert!(matches!(CallError::Closed.cause(), CallError::Closed));
     }
 }

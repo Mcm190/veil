@@ -197,6 +197,10 @@ pub async fn run(
     };
     let mut member = tokio::select! {
         joined = join_with(&call, &invite, knocked) => joined.map_err(|e| {
+            // The person is shown the last path's error only; the log keeps every path's.
+            if matches!(e, CallError::NoPath(_)) {
+                crate::note!("call: could not reach the host, {e}");
+            }
             shared.diagnose(|d| {
                 let step = if d.steps[Step::HostConnection as usize] == State::Passed { Step::Admission } else { Step::HostConnection };
                 d.set(step, State::Failed(Problem::call(&e)));
@@ -532,6 +536,9 @@ fn none_reachable(addrs: &[SocketAddr], relay: &[SocketAddr], have_v6: bool) -> 
 
 /// What a guest is told when joining fails. `nothing_reachable`: see [`none_reachable`].
 fn join_error(e: &CallError, nothing_reachable: bool) -> String {
+    // A dial that tried every path is judged, and shown, by the path that failed last. The
+    // log has every path's error.
+    let e = e.cause();
     match e {
         CallError::Refused(RefuseReason::DeclinedByHost) => {
             String::from("The host did not let you in.")

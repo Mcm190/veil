@@ -55,6 +55,7 @@ pub use app_msg::{
     AppError, AppMessage, MAX_LISTED_WAITING, MAX_MODERATORS, Moderation, VerifyStep,
 };
 pub use call_plan::{CallPlan, Layout};
+pub use dial::NoPath;
 pub use events::EVENT_BACKLOG;
 pub use host::{Allowed, HostEvent, HostHandle};
 pub use keyring::KeyRing;
@@ -107,6 +108,8 @@ pub enum CallError {
     Protocol(&'static str),
     /// The topology plan cannot be carried out. The text says why.
     Plan(&'static str),
+    /// Every path to a peer failed. Holds each path's own error.
+    NoPath(NoPath),
     /// No answer in time.
     Timeout,
     /// A peer did not take data on its media link in time; the link was given up.
@@ -125,9 +128,21 @@ impl fmt::Display for CallError {
             Self::Forward(e) => write!(f, "{e}"),
             Self::Protocol(what) => write!(f, "protocol violation, wanted {what}"),
             Self::Plan(why) => write!(f, "cannot follow the plan: {why}"),
+            Self::NoPath(paths) => write!(f, "{paths}"),
             Self::Timeout => f.write_str("the host did not answer in time"),
             Self::Stalled => f.write_str("the peer stopped taking data on its media link"),
             Self::Closed => f.write_str("call session has stopped"),
+        }
+    }
+}
+
+impl CallError {
+    /// The error to judge by. For [`Self::NoPath`] that is the error of the path that failed
+    /// last; any other error is its own cause.
+    pub fn cause(&self) -> &Self {
+        match self {
+            Self::NoPath(paths) => paths.last().unwrap_or(self),
+            other => other,
         }
     }
 }

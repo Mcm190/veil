@@ -21,18 +21,20 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.label(RichText::new("Working hours").font(theme::bold(14.0)));
             ui.horizontal(|ui| {
-                ui.label("From");
+                let from = ui.label("From");
                 hour_combo(
                     ui,
                     "calendar-work-start",
+                    from.id,
                     &mut draft.work_start,
                     0..=draft.work_end.saturating_sub(1).min(23),
                     draft.twelve_hour,
                 );
-                ui.label("to");
+                let to = ui.label("to");
                 hour_combo(
                     ui,
                     "calendar-work-end",
+                    to.id,
                     &mut draft.work_end,
                     draft.work_start.min(23) + 1..=24,
                     draft.twelve_hour,
@@ -54,17 +56,19 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             ui.add_space(GAP);
             ui.label(RichText::new("Display").font(theme::bold(14.0)));
             ui.horizontal(|ui| {
-                ui.label("First day of the week");
+                let label = ui.label("First day of the week");
                 egui::ComboBox::from_id_salt("calendar-week-start")
                     .selected_text(draft.week_start.name())
                     .show_ui(ui, |ui| {
                         for day in Weekday::ALL {
                             ui.selectable_value(&mut draft.week_start, day, day.name());
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(label.id);
             });
             ui.horizontal(|ui| {
-                ui.label("Time scale");
+                let label = ui.label("Time scale");
                 egui::ComboBox::from_id_salt("calendar-time-scale")
                     .selected_text(format!("{} minutes", draft.time_scale))
                     .show_ui(ui, |ui| {
@@ -75,7 +79,9 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
                                 format!("{scale} minutes"),
                             );
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(label.id);
             });
             ui.checkbox(&mut draft.twelve_hour, "12-hour clock (3:05 PM)");
             ui.checkbox(&mut draft.week_numbers, "Show week numbers");
@@ -129,6 +135,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
 fn hour_combo(
     ui: &mut Ui,
     id: &str,
+    label_id: egui::Id,
     value: &mut u8,
     hours: std::ops::RangeInclusive<u8>,
     twelve: bool,
@@ -146,5 +153,7 @@ fn hour_combo(
             for hour in hours {
                 ui.selectable_value(value, hour, label(hour));
             }
-        });
+        })
+        .response
+        .labelled_by(label_id);
 }

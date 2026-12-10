@@ -524,3 +524,90 @@ fn a_received_alarm_override_survives_reopen_and_imported_updates() {
     assert!(guest.due(starts - 1).is_empty());
     assert_eq!(guest.due(starts)[0].id, id);
 }
+
+#[test]
+fn received_meetings_keep_their_instant_when_the_system_zone_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let london = Zone::named("Europe/London").unwrap();
+    let new_york = Zone::named("America/New_York").unwrap();
+    let mut store = Store::open_in(Some(dir.path().into()), london);
+    let ics = concat!(
+        "BEGIN:VCALENDAR\r\n",
+        "BEGIN:VEVENT\r\n",
+        "UID:single-london\r\n",
+        "SUMMARY:Single\r\n",
+        "DTSTART;TZID=Europe/London:20261207T150000\r\n",
+        "DTEND;TZID=Europe/London:20261207T153000\r\n",
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n",
+        "END:VEVENT\r\n",
+        "BEGIN:VEVENT\r\n",
+        "UID:floating-weekly\r\n",
+        "SUMMARY:Weekly\r\n",
+        "DTSTART:20261005T223000\r\n",
+        "DTEND:20261005T230000\r\n",
+        "RRULE:FREQ=WEEKLY\r\n",
+        "EXDATE:20261019T223000\r\n",
+        "END:VEVENT\r\n",
+        "BEGIN:VEVENT\r\n",
+        "UID:all-day\r\n",
+        "SUMMARY:Holiday\r\n",
+        "DTSTART;VALUE=DATE:20261208\r\n",
+        "DTEND;VALUE=DATE:20261209\r\n",
+        "END:VEVENT\r\n",
+        "END:VCALENDAR\r\n",
+    );
+    store.import_in(ics.as_bytes(), london).unwrap();
+    let single_instant = london.instant(at(2026, 12, 7, 15, 0));
+
+    let mut reopened = Store::open_in(Some(dir.path().into()), new_york);
+    let dec7 = at(2026, 12, 7, 0, 0).date;
+    let shown = reopened.between_in(dec7, dec7, new_york);
+    assert_eq!(
+        shown
+            .iter()
+            .map(|s| (s.event.title.as_str(), s.at.start))
+            .collect::<Vec<_>>(),
+        [
+            ("Single", at(2026, 12, 7, 10, 0)),
+            ("Weekly", at(2026, 12, 7, 17, 30)),
+        ]
+    );
+    assert_eq!(
+        reopened.due_in(single_instant - 300, new_york)[0].starts_at,
+        single_instant
+    );
+    // The floating weekly series was anchored in London before rebasing and keeps its clock
+    // across London's autumn DST transition while preserving its skipped occurrence.
+    let oct_starts: Vec<_> = reopened
+        .between_in(
+            Date::new(2026, 10, 12).unwrap(),
+            Date::new(2026, 11, 2).unwrap(),
+            new_york,
+        )
+        .into_iter()
+        .map(|s| s.at.start)
+        .collect();
+    assert_eq!(
+        oct_starts,
+        [
+            at(2026, 10, 12, 17, 30),
+            at(2026, 10, 26, 18, 30),
+            at(2026, 11, 2, 17, 30),
+        ]
+    );
+    // Whole-day meetings stay on the same calendar date in every zone.
+    let dec8 = Date::new(2026, 12, 8).unwrap();
+    let holiday = reopened.between_in(dec8, dec8, new_york);
+    assert_eq!(holiday.len(), 1);
+    assert_eq!(holiday[0].event.title, "Holiday");
+}
+
+#[test]
+fn a_counted_daily_series_with_extreme_count_and_interval_never_overflows() {
+    let mut store = Store::open(None);
+    let ics = b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:extreme\r\nDTSTART:19000101T090000Z\r\nDTEND:19000101T093000Z\r\nRRULE:FREQ=DAILY;INTERVAL=1000;BYDAY=MO,TU,WE,TH,FR,SA,SU;COUNT=4294967295\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    store.import_in(ics, Zone::UTC).unwrap();
+    let from = Date::new(2026, 1, 1).unwrap();
+    let to = Date::new(2029, 12, 31).unwrap();
+    assert!(!store.between_in(from, to, Zone::UTC).is_empty());
+}

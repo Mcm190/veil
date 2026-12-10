@@ -249,6 +249,14 @@ fn day_band(
                     resp.hovered() || resp.has_focus(),
                     item.at.end <= now,
                 );
+                if resp.has_focus() {
+                    painter.rect_stroke(
+                        block.shrink(1.0),
+                        3.0,
+                        Stroke::new(1.0, T.accent_text),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let resp = resp.on_hover_ui(|ui| blocks::tooltip(ui, item, settings.twelve_hour));
                 if resp.clicked() {
                     clicked = Some(Selection::Meeting(item.event.id, item.at.day));
@@ -444,6 +452,14 @@ fn hour_grid(
                     resp.hovered() || resp.has_focus(),
                     past,
                 );
+                if resp.has_focus() {
+                    painter.rect_stroke(
+                        block.shrink(1.0),
+                        3.0,
+                        Stroke::new(1.0, T.accent_text),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let resp = resp.on_hover_ui(|ui| blocks::tooltip(ui, item, settings.twelve_hour));
                 if resp.clicked() {
                     clicked_event = Some((item.event.id, item.at.day));

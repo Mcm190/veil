@@ -13,7 +13,8 @@
 //!   expire and work once, so the host makes a fresh one when the meeting starts and sends it
 //!   then. An `.ics` file Veil writes says so in its description. A `veil:` link typed or
 //!   imported into notes is replaced with [`INVITE_REMOVED`] before it is kept.
-//! - Hosted meetings keep their original zone and are displayed in the current device zone.
+//! - Hosted meetings keep their original zone and saved calendars record their zone, so timed
+//!   meetings stay at the same instant if this device changes time zones.
 //! - Imported text is hostile: it is capped at [`MAX_ICS`] bytes and [`MAX_IMPORT`] events,
 //!   every text field is trimmed to a fixed length, and the reader never panics.
 //! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; a save that would pass the cap is
@@ -146,6 +147,8 @@ impl Settings {
 struct CalendarFile {
     #[serde(default = "calendar_format_version")]
     format_version: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    zone: String,
     settings: Settings,
     events: Vec<Event>,
     received_reminders: std::collections::BTreeSet<Id>,
@@ -188,6 +191,8 @@ pub struct Store {
     blocked: Option<String>,
     revision: Option<[u8; 32]>,
     dir: Option<PathBuf>,
+    /// The zone name that non-hosted timed events in `events` are currently written in.
+    stored_zone: String,
     pub settings: Settings,
     events: Vec<Event>,
     /// Meetings whose imported alarm the user has changed locally.

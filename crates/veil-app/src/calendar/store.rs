@@ -43,10 +43,19 @@ impl From<String> for SaveError {
 impl Store {
     /// Loads `calendar.json` from `dir`; `None` keeps everything in memory (tests, no folder).
     pub fn open(dir: Option<PathBuf>) -> Self {
+        Self::open_in(dir, zone())
+    }
+
+    pub(super) fn open_in(dir: Option<PathBuf>, here: Zone) -> Self {
         let mut store = Self {
             blocked: None,
             revision: None,
             dir,
+            stored_zone: if here.is_local() {
+                String::new()
+            } else {
+                here.id()
+            },
             settings: Settings::default(),
             events: Vec::new(),
             received_reminders: Default::default(),
@@ -85,7 +94,7 @@ impl Store {
                 "Your saved calendar holds more than {MAX_EVENTS} meetings. Reduce the count in {FILE} or move the file before restarting Veil."
             )),
             Ok(CalendarLoad::File(file)) => {
-                store.load_snapshot(file, revision);
+                store.load_snapshot_in(file, revision, here);
             }
             Ok(CalendarLoad::Missing) => {}
             Err(LoadError::Io(why)) => store.block(format!(
@@ -113,16 +122,31 @@ impl Store {
         store
     }
 
-    fn load_snapshot(&mut self, file: CalendarFile, revision: Option<[u8; 32]>) {
+    fn load_snapshot_in(&mut self, file: CalendarFile, revision: Option<[u8; 32]>, here: Zone) {
         self.revision = revision;
         self.settings = file.settings.cleaned();
-        let here = zone();
+        let saved_zone = Zone::named(&file.zone).filter(|z| !z.is_local());
+        let rebase_from = saved_zone.filter(|&from| !here.is_local() && from != here);
+        self.stored_zone = if !here.is_local() && (file.zone.is_empty() || saved_zone.is_some()) {
+            here.id()
+        } else {
+            file.zone
+        };
         self.events = file
             .events
             .into_iter()
-            .map(|e| clean_event(e, here))
+            .map(|mut e| {
+                if let Some(from) = rebase_from {
+                    rebase_received(&mut e, from, here);
+                }
+                clean_event(e, here)
+            })
             .collect();
-        self.received_reminders = file.received_reminders;
+        self.received_reminders = file
+            .received_reminders
+            .into_iter()
+            .filter(|id| self.events.iter().any(|e| e.id == *id && !hosting(e)))
+            .collect();
         self.dismissed.clear();
         self.invalidate_caches();
     }
@@ -182,6 +206,7 @@ impl Store {
     pub(super) fn snapshot(&self) -> CalendarFile {
         CalendarFile {
             format_version: FILE_FORMAT_VERSION,
+            zone: self.stored_zone.clone(),
             settings: self.settings.clone(),
             events: self.events.clone(),
             received_reminders: self.received_reminders.clone(),
@@ -202,7 +227,7 @@ impl Store {
                     _ => None,
                 };
                 if let Some(file) = file {
-                    self.load_snapshot(file, bytes.as_deref().map(hash));
+                    self.load_snapshot_in(file, bytes.as_deref().map(hash), zone());
                     let message = String::from(
                         "Your calendar changed in another Veil instance. Veil reloaded it. Review the latest calendar before retrying this change.",
                     );
@@ -214,6 +239,7 @@ impl Store {
                 )
             }
         };
+        self.stored_zone = before.zone;
         self.events = before.events;
         self.settings = before.settings;
         self.received_reminders = before.received_reminders;
@@ -521,13 +547,41 @@ fn counted_daily_rule(rule: &Recurrence, first: Date) -> Option<Recurrence> {
     if hits_per_cycle == 0 {
         return None;
     }
-    let period = (last / hits_per_cycle) * 7 + hits[(last % hits_per_cycle) as usize];
-    let last_day = first.add_days(period * step);
+    let period = (last / hits_per_cycle)
+        .saturating_mul(7)
+        .saturating_add(hits[(last % hits_per_cycle) as usize]);
+    let last_day = first.add_days(period.saturating_mul(step));
     Some(Recurrence {
         count: None,
         until: Some(rule.until.map_or(last_day, |until| until.min(last_day))),
         ..rule.clone()
     })
+}
+
+/// Rebase a received timed event from the file's saved zone into `to`, preserving instants
+/// and keeping recurring series anchored to their original clock (matching `Mailbox::rebase`).
+fn rebase_received(event: &mut Event, from: Zone, to: Zone) {
+    if hosting(event) || event.all_day || from == to {
+        return;
+    }
+    let (start, end) = event.instants(&|ts| from.offset_at(ts));
+    let old_start_date = event.start.date;
+    event.set_instants(start, end, &|ts| to.offset_at(ts));
+    if event.recurrence.is_some() {
+        let own = event.zone().unwrap_or(from);
+        if event.zone().is_none() {
+            event.start_zone = from.id();
+            event.end_zone.clear();
+        }
+        let there = own.wall(start).date;
+        let moved =
+            (there.days_until(event.start.date) - there.days_until(old_start_date)).clamp(-3, 3);
+        if moved != 0 {
+            for day in &mut event.exceptions {
+                *day = day.add_days(moved);
+            }
+        }
+    }
 }
 
 /// Whether an update changes when a meeting can remind, including cancellation or reactivation.
@@ -683,11 +737,41 @@ fn lock_calendar(dir: &Path) -> io::Result<CalendarLock> {
             ErrorKind::WouldBlock,
             "Another Veil instance is using the calendar. Try again shortly.",
         )),
-        Err(TryLockError::Error(why)) if why.kind() == ErrorKind::Unsupported => {
-            lock_directory(dir)
-        }
+        Err(TryLockError::Error(why)) if is_lock_unsupported(&why) => lock_directory(dir),
         Err(TryLockError::Error(why)) => Err(why),
     }
+}
+
+/// Detect filesystems (such as some NFS, SMB or FUSE mounts) that reject OS file locks.
+fn is_lock_unsupported(why: &io::Error) -> bool {
+    if why.kind() == ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    if why.raw_os_error() == Some(37) {
+        // ENOLCK on mounts without lockd.
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if why.raw_os_error() == Some(77) {
+        // ENOLCK on network mounts without file locking.
+        return true;
+    }
+    #[cfg(windows)]
+    if why.raw_os_error() == Some(1) {
+        // ERROR_INVALID_FUNCTION on filesystems that do not support LockFileEx.
+        return true;
+    }
+    false
 }
 
 fn lock_directory(dir: &Path) -> io::Result<CalendarLock> {

@@ -120,8 +120,36 @@ impl CapsuleAction {
     }
 }
 
+enum CapsuleClick {
+    Dismiss,
+    Action(CapsuleAction),
+}
+
 fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) -> bool {
     let mut focus_name = false;
+    match capsule_frame(ui, now, due) {
+        Some(CapsuleClick::Dismiss) => app.calendar.dismiss(due.id, due.day),
+        Some(CapsuleClick::Action(CapsuleAction::Start)) => {
+            begin(app, due.id, due.day, None);
+            focus_name = matches!(app.screen, Screen::Home) && app.name.trim().is_empty();
+        }
+        Some(CapsuleClick::Action(CapsuleAction::Join)) => {
+            app.calendar_view.quick_join = Some(QuickJoin {
+                id: due.id,
+                day: due.day,
+                invite: String::new(),
+                problem: None,
+                ask_name: app.name.trim().is_empty(),
+                focus: true,
+            });
+        }
+        None => {}
+    }
+    focus_name
+}
+
+fn capsule_frame(ui: &mut Ui, now: Timestamp, due: &Due) -> Option<CapsuleClick> {
+    let mut clicked = None;
     egui::Frame::new()
         .fill(mix(T.surface, T.accent, 0.20))
         .corner_radius(18)
@@ -132,28 +160,13 @@ fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) -> bool {
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     if widgets::icon_button(ui, Icon::Close, "Dismiss meeting reminder").clicked() {
-                        app.calendar.dismiss(due.id, due.day);
+                        clicked = Some(CapsuleClick::Dismiss);
                     }
                     let action = CapsuleAction::for_meeting(due);
                     if widgets::pill_sized(ui, None, action.label(), Tone::Quiet, 60.0, 30.0)
                         .clicked()
                     {
-                        match action {
-                            CapsuleAction::Start => {
-                                begin(app, due.id, due.day, None);
-                                focus_name = matches!(app.screen, Screen::Home)
-                                    && app.name.trim().is_empty();
-                            }
-                            CapsuleAction::Join => {
-                                app.calendar_view.quick_join = Some(QuickJoin {
-                                    id: due.id,
-                                    day: due.day,
-                                    invite: String::new(),
-                                    problem: None,
-                                    focus: true,
-                                });
-                            }
-                        }
+                        clicked = Some(CapsuleClick::Action(action));
                     }
                     let when = countdown(due.starts_at, now);
                     ui.label(RichText::new(when).small().color(T.dim));
@@ -167,7 +180,7 @@ fn capsule(app: &mut VeilApp, ui: &mut Ui, now: Timestamp, due: &Due) -> bool {
                 },
             );
         });
-    focus_name
+    clicked
 }
 
 pub(super) struct QuickJoin {
@@ -175,6 +188,7 @@ pub(super) struct QuickJoin {
     day: Date,
     invite: String,
     problem: Option<String>,
+    ask_name: bool,
     focus: bool,
 }
 
@@ -183,22 +197,54 @@ pub(in crate::screens) fn show_quick_join(app: &mut VeilApp, ctx: &egui::Context
     let Some(mut join) = app.calendar_view.quick_join.take() else {
         return;
     };
-    let Some(event) = app.calendar.get(join.id) else {
+    let Some(title) = app.calendar.get(join.id).map(|event| event.title.clone()) else {
         return;
     };
+    let (open, submit) = quick_join_dialog(ctx, &title, &mut app.name, &mut join);
+    if !open {
+        return;
+    }
+    if submit {
+        if app.name.trim().is_empty() {
+            join.ask_name = true;
+            join.problem = Some(String::from("Enter your name first."));
+        } else {
+            match home::check_invite(&join.invite) {
+                Ok(invite) => {
+                    begin(app, join.id, join.day, Some(invite));
+                    return;
+                }
+                Err(problem) => join.problem = Some(problem),
+            }
+        }
+    }
+    app.calendar_view.quick_join = Some(join);
+}
+
+fn quick_join_dialog(
+    ctx: &egui::Context,
+    title: &str,
+    name: &mut String,
+    join: &mut QuickJoin,
+) -> (bool, bool) {
     let width = dialog::width(ctx.content_rect().width(), 420.0);
     let mut submit = false;
-    let name = &mut app.name;
+    if name.trim().is_empty() {
+        join.ask_name = true;
+    }
     let open = dialog::show(ctx, "calendar-quick-join", "Join meeting", width, |ui| {
-        ui.label(RichText::new(&event.title).font(theme::bold(14.0)));
-        if name.trim().is_empty() || join.problem.as_deref() == Some("Enter your name first.") {
+        ui.label(RichText::new(title).font(theme::bold(14.0)));
+        let mut name_field = None;
+        if join.ask_name {
             let label = ui.label("Your name");
-            ui.add(
-                egui::TextEdit::singleline(name)
-                    .char_limit(veil_call::app_msg::MAX_NAME_CHARS)
-                    .desired_width(width),
-            )
-            .labelled_by(label.id);
+            name_field = Some(
+                ui.add(
+                    egui::TextEdit::singleline(name)
+                        .char_limit(veil_call::app_msg::MAX_NAME_CHARS)
+                        .desired_width(width),
+                )
+                .labelled_by(label.id),
+            );
         }
         let label = ui.label("Invite link from the host");
         let field = ui
@@ -209,7 +255,7 @@ pub(in crate::screens) fn show_quick_join(app: &mut VeilApp, ctx: &egui::Context
             )
             .labelled_by(label.id);
         if std::mem::take(&mut join.focus) {
-            field.request_focus();
+            name_field.as_ref().unwrap_or(&field).request_focus();
         }
         submit = ui
             .add_enabled_ui(!join.invite.trim().is_empty(), |ui| {
@@ -224,23 +270,7 @@ pub(in crate::screens) fn show_quick_join(app: &mut VeilApp, ctx: &egui::Context
             ui.label(RichText::new(problem).color(theme::DANGER_HOVER));
         }
     });
-    if !open {
-        return;
-    }
-    if submit {
-        if app.name.trim().is_empty() {
-            join.problem = Some(String::from("Enter your name first."));
-        } else {
-            match home::check_invite(&join.invite) {
-                Ok(invite) => {
-                    begin(app, join.id, join.day, Some(invite));
-                    return;
-                }
-                Err(problem) => join.problem = Some(problem),
-            }
-        }
-    }
-    app.calendar_view.quick_join = Some(join);
+    (open, submit)
 }
 
 pub(in crate::screens) fn call_chip(app: &mut VeilApp, ui: &mut Ui) {
@@ -353,6 +383,92 @@ mod tests {
             .unwrap();
         let due = guest.due(now).remove(0);
         assert_eq!(CapsuleAction::for_meeting(&due), CapsuleAction::Join);
+    }
+
+    #[test]
+    fn calendar_capsule_stays_compact_inside_a_tall_scroll_area() {
+        let ctx = egui::Context::default();
+        let day = Date::new(2026, 12, 7).unwrap();
+        let start = DateTime::new(day, 10, 0, 0).unwrap();
+        let due = Due {
+            id: 1,
+            day,
+            title: String::from("Standup"),
+            start,
+            starts_at: 300,
+            hosting: true,
+        };
+        let mut capsule_height = 0.0;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(248.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let top = ui.cursor().min.y;
+                    let _ = capsule_frame(ui, 0, &due);
+                    capsule_height = ui.cursor().min.y - top;
+                });
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            capsule_height > 20.0 && capsule_height < 80.0,
+            "capsule height was {capsule_height}, expected compact row rather than filling ScrollArea"
+        );
+    }
+
+    #[test]
+    fn quick_join_keeps_the_name_field_visible_while_typing() {
+        let ctx = egui::Context::default();
+        let day = Date::new(2026, 12, 7).unwrap();
+        let mut name = String::new();
+        let mut join = QuickJoin {
+            id: 1,
+            day,
+            invite: String::new(),
+            problem: None,
+            ask_name: true,
+            focus: true,
+        };
+        let run = |name: &mut String, join: &mut QuickJoin, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(640.0, 480.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (open, _) = quick_join_dialog(ui.ctx(), "Standup", name, join);
+                    assert!(open);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        run(&mut name, &mut join, Vec::new());
+        run(
+            &mut name,
+            &mut join,
+            vec![egui::Event::Text(String::from("A"))],
+        );
+        assert_eq!(name, "A");
+        assert!(
+            join.ask_name,
+            "name input must remain visible after first character"
+        );
+        run(
+            &mut name,
+            &mut join,
+            vec![egui::Event::Text(String::from("lice"))],
+        );
+        assert_eq!(name, "Alice");
     }
 
     #[test]

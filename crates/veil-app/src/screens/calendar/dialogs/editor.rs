@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align, Layout, RichText, TextEdit};
 use mailcraft_model::{Event, Id};
-use mailcraft_time::{Date, DateTime};
+use mailcraft_time::{Date, DateTime, Weekday};
 
 use super::{field_label, reminder_combo};
 use crate::app::VeilApp;
@@ -96,6 +96,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
         "New meeting"
     };
     let twelve = app.calendar.settings.twelve_hour;
+    let week_start = app.calendar.settings.week_start;
     let mut save = false;
     let mut cancel = false;
     let mut discard = false;
@@ -105,11 +106,11 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     let open = dialog::show(ctx, "calendar-editor", title, width, |ui| {
         if editor.confirm_discard {
             ui.label("Discard your unsaved changes to this meeting?");
-            let (keep, remove) = dialog::pair(
+            let (remove, keep) = dialog::pair(
                 ui,
                 width,
-                dialog::Choice::new(None, "Keep editing", Tone::Primary),
                 dialog::Choice::new(None, "Discard draft", Tone::Quiet),
+                dialog::Choice::new(None, "Keep editing", Tone::Primary),
             );
             if keep.clicked() {
                 editor.confirm_discard = false;
@@ -134,7 +135,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
             let half = dialog::half(width);
             ui.vertical(|ui| {
                 ui.set_width(half);
-                editor.dirty |= date_picker(ui, editor, half);
+                editor.dirty |= date_picker(ui, editor, week_start, half);
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
@@ -282,7 +283,7 @@ pub(super) fn show(app: &mut VeilApp, ctx: &egui::Context, width: f32) {
     }
 }
 
-fn date_picker(ui: &mut egui::Ui, editor: &mut Editor, width: f32) -> bool {
+fn date_picker(ui: &mut egui::Ui, editor: &mut Editor, week_start: Weekday, width: f32) -> bool {
     let selected = Date::parse_iso(&editor.date);
     let label = field_label(ui, "Date");
     let mut changed = false;
@@ -303,9 +304,10 @@ fn date_picker(ui: &mut egui::Ui, editor: &mut Editor, width: f32) -> bool {
             });
             ui.spacing_mut().interact_size.y = 28.0;
             egui::Grid::new("editor-month").show(ui, |ui| {
-                let first = editor.month.start_of_week(mailcraft_time::Weekday::Mon);
+                let first = editor.month.start_of_week(week_start);
                 let weeks = first.days_until(editor.month.end_of_month()) / 7 + 1;
-                for weekday in mailcraft_time::Weekday::ALL {
+                for i in 0..7u8 {
+                    let weekday = Weekday::from_index(i64::from(week_start.index()) + i64::from(i));
                     ui.label(weekday.short());
                 }
                 ui.end_row();

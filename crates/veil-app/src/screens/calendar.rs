@@ -116,6 +116,10 @@ impl Default for View {
 }
 
 impl View {
+    pub(crate) fn clear_transient(&mut self) {
+        self.quick_join = None;
+    }
+
     fn apply_week_preference(&mut self, settings: &Settings) {
         if self.days == Days::Day {
             return;

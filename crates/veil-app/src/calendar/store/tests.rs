@@ -136,3 +136,27 @@ fn the_directory_lock_excludes_other_writers_and_releases_after_save() {
     drop(first);
     assert!(lock_directory(dir.path()).is_ok());
 }
+
+#[test]
+fn lock_fallback_recognizes_unsupported_and_enolck_errors() {
+    assert!(is_lock_unsupported(&io::Error::from(
+        ErrorKind::Unsupported
+    )));
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    assert!(is_lock_unsupported(&io::Error::from_raw_os_error(37)));
+    assert!(!is_lock_unsupported(&io::Error::from(
+        ErrorKind::PermissionDenied
+    )));
+    assert!(!is_lock_unsupported(&io::Error::from(
+        ErrorKind::WouldBlock
+    )));
+}

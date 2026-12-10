@@ -2,23 +2,26 @@
 
 Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 
-## Calendar review (CAL-01), 09/12/2026
+## Calendar review (CAL-01), 10/12/2026
 
-[PR #160](https://github.com/UCSLabs/veil/pull/160) now checks the last loaded calendar
-under its writer lock. On a conflicting save, Veil reloads the newer file and asks the
-user to review before retrying. Hosted meetings in calendar format 2 keep their original
-time zone. Version 1 had no hosted time zone, so Veil interprets those meetings using the
-device zone when opening the file and writes the zone on the next save.
+[PR #160](https://github.com/UCSLabs/veil/pull/160) is merged with `main` (updating Veil's
+UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02`, and `VEIL-04`) and
+checks the last loaded calendar under its writer lock. On a conflicting save, Veil reloads the
+newer file and asks the user to review before retrying; filesystems that reject OS file locks
+(`Unsupported` or `ENOLCK`) fall back to a directory lock. Hosted meetings keep their original
+time zone, and saved calendars record their zone so received timed meetings and recurring
+series rebase cleanly when the device time zone changes.
 
-Veil limits its reminder display to five minutes before the meeting and a short grace
-period. Received meeting alarms can be changed locally and the change survives an import
-update. The Home list counts the reminder in its three items, and the Calendar reminder
-fits above Coming up. Daily rules with both BYDAY and COUNT resolve their final recurrence
-without replaying the series from its start.
+Veil limits its reminder display to five minutes before the meeting and a short grace period.
+Received meeting alarms can be changed locally and the change survives an import update. The
+Home list counts the reminder in its three items, the Calendar reminder stays compact inside
+the side scroll area, QuickJoin keeps the name field visible while typing, and daily rules
+with both `BYDAY` and `COUNT` resolve their final recurrence without replaying from the start.
 
-Verified on Linux with the app suite and a desktop preview. CAL-01 still needs native
-Windows and macOS verification, a scheduled call between two devices, and the maintainers'
-decision on the MailCraft git source and default build cost.
+Verified on Linux with workspace Clippy (`-D warnings`), `veil-app` (`--features dev-ui`) and
+`veil-media` test suites, `tools/licences.py --check`, and `cargo deny` bans/sources checks.
+CAL-01 still needs native Windows and macOS verification, a scheduled call between two
+devices, and the maintainers' decision on the MailCraft git source and default build cost.
 
 ## Current work, 25/11/2026
 

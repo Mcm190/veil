@@ -261,6 +261,7 @@ impl VeilApp {
         if let Some((id, day)) = self.calendar_view.pending_call.take() {
             self.calendar.dismiss(id, day);
         }
+        self.calendar_view.clear_transient();
         self.remote.clear();
         let mut view = CallView::new(call, engine);
         view.firewall = Some(self.firewall.clone());
@@ -351,6 +352,7 @@ impl VeilApp {
 
     pub fn go_home(&mut self) {
         self.calendar_view.pending_call = None;
+        self.calendar_view.clear_transient();
         #[cfg(target_os = "android")]
         veil_media::ffi::android::call_active(false);
         self.stop_sharing();

@@ -73,6 +73,8 @@ pub struct CallView {
     pub(crate) leave_dialog: Option<crate::handover_ui::LeaveDialog>,
     /// Someone removed earlier, after the first Admit click (`handover_ui.rs`).
     pub(crate) confirm_admit: Option<u32>,
+    /// The host's firewall check, for the warning when its rendezvous stops answering.
+    pub(crate) firewall: Option<crate::firewall::Firewall>,
     /// The real call; `None` in a demo. Dropping it leaves the call.
     engine: Option<Engine>,
 }
@@ -100,6 +102,7 @@ impl CallView {
             lobby_warning: false,
             leave_dialog: None,
             confirm_admit: None,
+            firewall: None,
         }
     }
 

@@ -78,3 +78,9 @@ Use `ended` only when that session is deliberately closed. Do not leave the page
 active work after yielding. The preview may remain running locally so the user can inspect it.
 Use `python tools/roadmap.py status` to inspect state and `python tools/roadmap.py render`
 to regenerate a saved offline snapshot. Verify relevant changes before claiming completion.
+
+## UI work
+
+Read the shared core UI guidelines (`brand-identity/ui-guidelines/` in the private `UCSLabs/keystone-business` repository) and `docs/design/profiles/veil.md`
+(Veil's additions) before changing or adding any screen. Rules are strict; cite rule IDs (for
+example `PRI-02`, `VEIL-04`) in commits and reviews. Colours come from token names only.

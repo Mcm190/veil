@@ -16,8 +16,16 @@
 //! - The rule names this executable's own path and UDP only: it opens nothing else.
 //! - Scripts go to PowerShell on standard input, never on the command line, so the path
 //!   needs quoting only inside a single-quoted PowerShell string.
-//! - Both jobs run on a thread of their own; the interface only reads the state.
-//! - Not Windows: there is no Windows firewall to ask, so the state is `Allowed`.
+//! - Both jobs run on a thread of their own; the interface only reads the state. Only the
+//!   latest request may publish: a check for an old port, or one finished after `forget`,
+//!   is dropped.
+//! - Linux and macOS: `posix.rs` reads ufw, firewalld or the Application Firewall and reports
+//!   [`State::Closed`] with the command or setting to change. There is no button: those
+//!   changes need root, and Veil never runs `sudo`.
+
+mod posix;
+
+pub use posix::{Ports, guide};
 
 use std::sync::{Arc, Mutex};
 
@@ -41,6 +49,10 @@ pub enum State {
     /// No rule lets calls in on this kind of network.
     #[cfg_attr(not(windows), allow(dead_code, reason = "Windows firewall only"))]
     Blocked(Profile),
+    /// Linux or macOS: a firewall may drop guests' first packets. The ports are those checked,
+    /// for the guide.
+    #[cfg_attr(windows, allow(dead_code, reason = "Linux and macOS firewalls only"))]
+    Closed(posix::Blocker, Ports),
     /// Waiting for the person to answer Windows' prompt.
     Asking,
     /// The check or the change did not work; the text says why.
@@ -82,6 +94,11 @@ pub struct Firewall {
     /// The kind of network the last successful check found blocked. A failed check or change
     /// keeps it, so a retry asks for the same kind instead of guessing.
     profile: Arc<Mutex<Option<Profile>>>,
+    /// Counts requests; a job publishes only if no later request or `forget` came after it.
+    latest: Arc<Mutex<u64>>,
+    /// A public rendezvous is set in Settings, so flows start outbound and the firewall
+    /// matters only while that rendezvous does not answer.
+    behind_rendezvous: Arc<Mutex<bool>>,
 }
 
 impl Firewall {
@@ -89,6 +106,8 @@ impl Firewall {
         Self {
             state: Arc::new(Mutex::new(State::Unknown)),
             profile: Arc::new(Mutex::new(None)),
+            latest: Arc::new(Mutex::new(0)),
+            behind_rendezvous: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -101,47 +120,86 @@ impl Firewall {
         *lock(&self.profile)
     }
 
-    /// Looks for a rule, unless a check or change is already running.
-    pub fn check(&self, ctx: &egui::Context) {
-        if !self.start(State::Checking) {
+    /// Whether a public rendezvous was set when the host last opened the pre-join screen.
+    pub fn behind_rendezvous(&self) -> bool {
+        *lock(&self.behind_rendezvous)
+    }
+
+    /// Looks for a rule letting in the call's `ports`. A check
+    /// already running is replaced, so its answer (perhaps for another port) is dropped. While
+    /// Windows' prompt is open nothing starts: the change checks again when it ends.
+    pub fn check(&self, ports: Ports, ctx: &egui::Context) {
+        let Some(request) = self.start(State::Checking, false) else {
             return;
-        }
+        };
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let state = sys::check();
-            me.finish(state, &ctx);
+            let state = sys::check(ports);
+            me.finish(request, state, &ctx);
         });
+    }
+
+    /// Checks before the host's pre-join screen. `behind_rendezvous`: a public rendezvous is
+    /// set, so the warning waits for the call and shows only if that rendezvous is down.
+    pub fn check_for_host(&self, ports: Ports, behind_rendezvous: bool, ctx: &egui::Context) {
+        *lock(&self.behind_rendezvous) = behind_rendezvous;
+        self.check(ports, ctx);
     }
 
     /// Asks Windows to add the rule for `profile`, then checks again.
     pub fn allow(&self, profile: Profile, ctx: &egui::Context) {
-        if !self.start(State::Asking) {
+        let Some(request) = self.start(State::Asking, true) else {
             return;
-        }
+        };
         let (me, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             let state = match sys::allow(profile) {
-                Ok(()) => sys::check(),
+                Ok(()) => sys::check(Ports::default()),
                 Err(why) => State::Failed(why),
             };
-            me.finish(state, &ctx);
+            me.finish(request, state, &ctx);
         });
     }
 
-    fn start(&self, next: State) -> bool {
-        let mut state = lock(&self.state);
-        if matches!(*state, State::Checking | State::Asking) {
-            return false;
-        }
-        *state = next;
-        true
+    /// Drops any answer, and any still to come, so a warning is not shown when no check
+    /// applies (a guest, or the demo).
+    pub fn forget(&self) {
+        let mut latest = lock(&self.latest);
+        *latest += 1;
+        *lock(&self.state) = State::Unknown;
+        *lock(&self.behind_rendezvous) = false;
     }
 
-    fn finish(&self, state: State, ctx: &egui::Context) {
+    /// Starts request `next`, unless Windows' prompt is open (or, with `busy_blocks`, a check
+    /// is running). Returns the request's number.
+    fn start(&self, next: State, busy_blocks: bool) -> Option<u64> {
+        // Locks are always taken `latest` first, so `finish` and `forget` cannot interleave.
+        let mut latest = lock(&self.latest);
+        let mut state = lock(&self.state);
+        let busy = match *state {
+            State::Asking => true,
+            State::Checking => busy_blocks,
+            _ => false,
+        };
+        if busy {
+            return None;
+        }
+        *state = next;
+        *latest += 1;
+        Some(*latest)
+    }
+
+    /// Publishes `state` for `request`, unless a later request or `forget` replaced it.
+    fn finish(&self, request: u64, state: State, ctx: &egui::Context) {
+        let latest = lock(&self.latest);
+        if *latest != request {
+            return;
+        }
         let mut profile = lock(&self.profile);
         *profile = remember(*profile, &state);
         drop(profile);
         *lock(&self.state) = state;
+        drop(latest);
         ctx.request_repaint();
     }
 }
@@ -235,7 +293,8 @@ mod sys {
     use std::process::{Command, Stdio};
 
     use super::{
-        Profile, State, allow_script, check_script, netsh_args, parse_check, system_program,
+        Ports, Profile, State, allow_script, check_script, netsh_args, parse_check,
+        system_program,
     };
 
     /// No console window flashes up for PowerShell.
@@ -271,7 +330,8 @@ mod sys {
             .map_err(|e| format!("PowerShell failed: {e}"))
     }
 
-    pub fn check() -> State {
+    /// The rule names the program, not ports, so the port does not matter here.
+    pub fn check(_ports: Ports) -> State {
         let result = exe().and_then(|exe| powershell(&check_script(&exe)));
         match result {
             Ok(out) => match parse_check(&String::from_utf8_lossy(&out.stdout)) {
@@ -297,10 +357,13 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::{Profile, State};
+    use super::{Ports, Profile, State, posix};
 
-    pub fn check() -> State {
-        State::Allowed
+    pub fn check(ports: Ports) -> State {
+        match posix::check(ports) {
+            Some(blocker) => State::Closed(blocker, ports),
+            None => State::Allowed,
+        }
     }
 
     pub fn allow(_profile: Profile) -> Result<(), String> {
@@ -346,14 +409,18 @@ mod tests {
         assert_eq!(system_program(Some(""), "netsh.exe"), r"C:\Windows\System32\netsh.exe");
     }
 
-    /// Reads this machine's rules (read only): `cargo test -j 8 -p veil-app firewall --
-    /// --ignored --nocapture`. The test binary has no rule, so this prints `Blocked`.
+    /// Reads this machine's firewall (read only): `cargo test -j 8 -p veil-app firewall --
+    /// --ignored --nocapture`. Prints `Blocked` on Windows (the test binary has no rule of its
+    /// own), and `Closed` or `Allowed` on Linux and macOS.
     #[test]
-    #[ignore = "runs PowerShell to read the firewall rules"]
+    #[ignore = "runs PowerShell, ufw/firewalld or socketfilterfw to read the firewall"]
     fn firewall_check_reads_this_machines_rules() {
-        let state = sys::check();
+        let state = sys::check(Ports::default());
         println!("firewall: {state:?}");
-        assert!(matches!(state, State::Allowed | State::Blocked(_)), "{state:?}");
+        assert!(
+            matches!(state, State::Allowed | State::Blocked(_) | State::Closed(..)),
+            "{state:?}"
+        );
     }
 
     #[test]
@@ -373,6 +440,28 @@ mod tests {
         assert_eq!(remember(public, &State::Failed(String::from("declined"))), public);
         assert_eq!(remember(None, &State::Failed(String::from("no PowerShell"))), None);
         assert_eq!(remember(public, &State::Allowed), None);
+    }
+
+    #[test]
+    fn only_the_latest_request_publishes() {
+        let (fw, ctx) = (Firewall::new(), egui::Context::default());
+        let closed = |call| {
+            let ports = Ports::for_host(call, false, false);
+            State::Closed(posix::Blocker::Ufw { sure: true }, ports)
+        };
+        let old = fw.start(State::Checking, false).unwrap_or_default();
+        let new = fw.start(State::Checking, false).unwrap_or_default();
+        fw.finish(old, closed(7710), &ctx);
+        assert_eq!(fw.state(), State::Checking, "the check for the old port is dropped");
+        fw.finish(new, closed(8810), &ctx);
+        assert_eq!(fw.state(), closed(8810));
+        let late = fw.start(State::Checking, false).unwrap_or_default();
+        fw.forget();
+        fw.finish(late, closed(8810), &ctx);
+        assert_eq!(fw.state(), State::Unknown, "nothing publishes after forget");
+        let asking = fw.start(State::Asking, true);
+        assert!(asking.is_some());
+        assert_eq!(fw.start(State::Checking, false), None, "Windows' prompt is open");
     }
 
     #[test]

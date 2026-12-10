@@ -19,6 +19,7 @@ pub mod controls;
 pub(crate) mod cover;
 pub mod dialog;
 pub mod effects;
+pub mod firewall_note;
 pub mod group_check;
 pub mod home;
 mod home_setup;

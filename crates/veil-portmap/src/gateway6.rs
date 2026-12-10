@@ -5,16 +5,14 @@
 //! so each answer carries that interface's index as the scope. Read from each OS's own tool:
 //! - Linux: `/proc/net/ipv6_route`, and `/sys/class/net/<name>/ifindex` for the index.
 //! - Windows: `route print -6 ::/0`, whose first column is the interface index.
+//! - macOS and other BSDs: `/sbin/route -n get -inet6 default` names the router and its interface,
+//!   and `/sbin/ifconfig <interface>` gives that interface's index as `scopeid` (#186).
 //!
 //! Invariants:
 //! - The parsers are pure and tested on sample output; only `find` touches the system.
 //! - Only a unicast router address is returned: never loopback, multicast, unspecified or
 //!   IPv4-mapped.
 //! - When several default routes exist, the lowest metric wins.
-//!
-//! shortcut: macOS and other BSDs are not read (`route -n get -inet6 default` names the
-//! interface, not its index), so no pinhole is asked for there. Add it with `ifconfig`'s
-//! `scopeid` when those builds are tested on real machines.
 
 use std::net::{Ipv6Addr, SocketAddrV6};
 
@@ -49,9 +47,63 @@ fn sys() -> Option<(Ipv6Addr, u32)> {
     parse_route_print6(&String::from_utf8_lossy(&output.stdout))
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+fn sys() -> Option<(Ipv6Addr, u32)> {
+    let run = |program: &str, args: &[&str]| {
+        let out = std::process::Command::new(program).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let (ip, interface) = parse_route_get6(&run("/sbin/route", &["-n", "get", "-inet6", "default"])?)?;
+    // Only a link-local router needs the interface's index to be dialled.
+    if !ip.is_unicast_link_local() {
+        return Some((ip, 0));
+    }
+    let scope = parse_scopeid(&run("/sbin/ifconfig", &[interface.as_str()])?)?;
+    Some((ip, scope))
+}
+
+#[cfg(any(target_os = "android", not(any(unix, windows))))]
 fn sys() -> Option<(Ipv6Addr, u32)> {
     None
+}
+
+/// macOS `route -n get -inet6 default`: the `gateway:` line (`fe80::1%en0`, the scope after
+/// `%`) and the `interface:` line. Returns the router and the interface it is on.
+#[cfg_attr(
+    not(all(unix, not(any(target_os = "linux", target_os = "android")))),
+    allow(dead_code, reason = "macOS and BSD only")
+)]
+fn parse_route_get6(text: &str) -> Option<(Ipv6Addr, String)> {
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(name)?.strip_prefix(':').map(str::trim))
+    };
+    let gateway = field("gateway")?;
+    let (ip, scope) = gateway.split_once('%').unwrap_or((gateway, ""));
+    let interface = field("interface")
+        .filter(|i| !i.is_empty())
+        .unwrap_or(scope)
+        .to_string();
+    // No interface named anywhere: `ifconfig ""` would only fail.
+    if interface.is_empty() {
+        return None;
+    }
+    Some((ip.parse().ok()?, interface))
+}
+
+/// macOS `ifconfig <interface>`: the hexadecimal `scopeid` on its link-local `inet6` line.
+#[cfg_attr(
+    not(all(unix, not(any(target_os = "linux", target_os = "android")))),
+    allow(dead_code, reason = "macOS and BSD only")
+)]
+fn parse_scopeid(text: &str) -> Option<u32> {
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("inet6 fe80"))
+        .find_map(|l| {
+            let mut words = l.split_whitespace();
+            words.find(|w| *w == "scopeid")?;
+            u32::from_str_radix(words.next()?.trim_start_matches("0x"), 16).ok()
+        })
 }
 
 /// Linux `/proc/net/ipv6_route`: rows of destination, its prefix length, source, its prefix
@@ -168,6 +220,25 @@ Persistent Routes:
             Some(("fe80::dad8:e5ff:fe3c:2cbc".parse().unwrap(), 20))
         );
         assert_eq!(parse_route_print6("Active Routes:\n 34 500 ::/0 On-link\n"), None);
+    }
+
+    #[test]
+    fn macos_default_route_and_its_scope() {
+        let route = "   route to: ::\ndestination: ::\n       mask: default\n    gateway: \
+                     fe80::1c2a:b3ff:fe4d:5e6f%en0\n  interface: en0\n      flags: <UP,GATEWAY,DONE>\n";
+        assert_eq!(
+            parse_route_get6(route),
+            Some(("fe80::1c2a:b3ff:fe4d:5e6f".parse().unwrap(), "en0".to_string()))
+        );
+        assert_eq!(parse_route_get6("    gateway: fe80::1%en1\n").unwrap().1, "en1");
+        assert_eq!(parse_route_get6("route: writing to routing socket: not in table\n"), None);
+        assert_eq!(parse_route_get6("    gateway: fe80::1\n"), None, "no interface named");
+        let ifconfig = "en0: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n\
+                        \tinet6 fe80::1c2a:b3ff:fe4d:5e6f%en0 prefixlen 64 secured scopeid 0xb \n\
+                        \tinet6 2a00:23c5:1234:5600::7 prefixlen 64 autoconf secured \n\
+                        \tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255\n";
+        assert_eq!(parse_scopeid(ifconfig), Some(11));
+        assert_eq!(parse_scopeid("en0: flags=8863<UP>\n"), None);
     }
 
     #[test]

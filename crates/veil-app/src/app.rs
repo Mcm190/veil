@@ -72,7 +72,8 @@ pub struct VeilApp {
     pub remote: HashMap<u32, TextureHandle>,
     /// Where each person's head is, for tiles that crop their picture.
     pub framing: crate::framing::Framing,
-    /// Whether Windows lets guests reach you, checked before you host.
+    /// Whether this device's firewall may block guests (Windows Defender, ufw or firewalld,
+    /// or the macOS Application Firewall), checked before you host.
     pub firewall: crate::firewall::Firewall,
     /// Your device key and the keys you verified, kept between calls.
     pub keys: Arc<Mutex<KeyStore>>,
@@ -186,8 +187,20 @@ impl VeilApp {
         };
         self.media.set_camera(self.want_camera && camera_ready);
         self.media.set_mic(self.want_mic && mic_ready);
+        // A public rendezvous set in Settings makes every flow start outbound (hole punching
+        // or its relay) while it answers. If it does not, guests dial the host directly, so
+        // the check still runs and the call shows its answer then (`panels::host_status`).
+        let config = self.connection.config();
         if host && !self.demo {
-            self.firewall.check(&self.ctx);
+            let ports = crate::firewall::Ports::for_host(
+                config.port,
+                config.rendezvous.is_some(),
+                config.forwarder.is_some(),
+            );
+            self.firewall
+                .check_for_host(ports, config.rendezvous.is_some(), &self.ctx);
+        } else {
+            self.firewall.forget();
         }
         self.screen = Screen::PreJoin { host };
     }
@@ -249,7 +262,9 @@ impl VeilApp {
             self.calendar.dismiss(id, day);
         }
         self.remote.clear();
-        self.screen = Screen::Call(Box::new(CallView::new(call, engine)));
+        let mut view = CallView::new(call, engine);
+        view.firewall = Some(self.firewall.clone());
+        self.screen = Screen::Call(Box::new(view));
         #[cfg(target_os = "android")]
         veil_media::ffi::android::call_active(true);
     }

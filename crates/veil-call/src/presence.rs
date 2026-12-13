@@ -124,6 +124,7 @@ impl Presence {
             Ok(mut client) => {
                 let policy = consent.clone();
                 client.set_consent(Arc::new(move |from, kind| policy.agree(from, kind)));
+                client.keep_endpoint_proven(node.clone());
                 Some(client)
             }
             // An explicit refusal remains visible to the caller; do not obscure host ACLs.
@@ -377,6 +378,7 @@ impl Actor {
                             let policy = self.consent.clone();
                             client
                                 .set_consent(Arc::new(move |from, kind| policy.agree(from, kind)));
+                            client.keep_endpoint_proven(self.node.clone());
                             self.client = Some(client);
                             self.set_issue(None);
                             self.connected.store(true, Ordering::Release);

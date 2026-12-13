@@ -41,6 +41,7 @@
 pub mod client;
 pub mod invites;
 pub mod limit;
+pub mod proof;
 pub mod protocol;
 pub mod reach;
 mod room;
@@ -54,6 +55,7 @@ use std::fmt;
 
 pub use client::{Punch, Reach, RendezvousClient, check_reach, punch};
 pub use invites::{FetchError, fetch_invite, store_invite};
+pub use proof::prove_endpoint;
 pub use protocol::{Ask, Refusal, room_tag};
 pub use roster::Roster;
 pub use server::RendezvousServer;

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -12,6 +12,7 @@ use veil_net::{FramedSend, Link, NetError, Node, NodeAddr};
 use veil_security::PublicId;
 use veil_security::short_invite::SealedInvite;
 
+use crate::proof::ProofClock;
 use crate::protocol::{
     Ask, ClientMsg, STREAM_HEADER, ServerMsg, parse_stream_header, split_session,
 };
@@ -43,6 +44,9 @@ pub async fn check_reach(
     client.link.close("done");
     reach
 }
+/// The longest an introduction waits for a proof. Well inside [`ANSWER_TIMEOUT`], which the
+/// other member is already counting.
+const PROOF_WAIT: Duration = Duration::from_secs(2);
 const MAX_PENDING: usize = 64;
 const INBOX: usize = 1_024;
 /// The longest a punch waits before dialling. The server only evens out the two members'
@@ -75,6 +79,12 @@ pub struct RendezvousClient {
     inboxes: Inboxes,
     tasks: Vec<JoinHandle<()>>,
     consent: Option<Policy>,
+    /// The room this client registered in.
+    room: Option<([u8; 32], PublicId)>,
+    /// The node to prove this client's address with ([`Self::keep_endpoint_proven`]).
+    prover: Option<Arc<Node>>,
+    /// When to prove this node's address to the server again.
+    proofs: ProofClock,
 }
 
 /// Whether to accept a request from this member for this.
@@ -122,6 +132,9 @@ impl RendezvousClient {
             inboxes,
             tasks: vec![reader, datagrams, streams],
             consent: None,
+            room: None,
+            prover: None,
+            proofs: ProofClock::default(),
         })
     }
 
@@ -151,9 +164,39 @@ impl RendezvousClient {
             .answer(|m| matches!(m, ServerMsg::Registered { .. }))
             .await?
         {
-            ServerMsg::Registered { observed } => Ok(observed),
+            ServerMsg::Registered { observed } => {
+                self.room = Some((room_tag, host));
+                self.proofs.proved(Instant::now());
+                Ok(observed)
+            }
             _ => Err(RendezvousError::Closed),
         }
+    }
+
+    /// Before each introduction, proves this node's address to the server again if the last
+    /// proof is old (`proof.rs`). `node` must be the node this client connected with. Without
+    /// this, peers are sent to the address this node registered from, even after it changed.
+    pub fn keep_endpoint_proven(&mut self, node: Arc<Node>) {
+        self.prover = Some(node);
+    }
+
+    /// Runs before this node's address is given out. Failure only means peers get the address
+    /// proven last, as they would from a server without proofs. `budget` is the longest the
+    /// caller can wait; a proof never takes longer than [`PROOF_WAIT`].
+    async fn prove_if_stale(&mut self, budget: Duration) {
+        let (Some(node), Some((room_tag, host))) = (self.prover.clone(), self.room) else {
+            return;
+        };
+        if budget.is_zero() || !self.proofs.due(Instant::now()) {
+            return;
+        }
+        // The address this link dialled, so the proof takes the same route and mapping.
+        let server = [self.link.handshake_addr()];
+        let proof = crate::proof::prove_endpoint(&node, &server, self.link.peer(), room_tag, host);
+        let outcome = tokio::time::timeout(budget.min(PROOF_WAIT), proof)
+            .await
+            .unwrap_or(Err(RendezvousError::Timeout));
+        self.proofs.record(Instant::now(), &outcome);
     }
 
     /// Host only: replaces who may be in the room (see [`ClientMsg::Allow`]). The server drops
@@ -171,6 +214,7 @@ impl RendezvousClient {
     /// Asks to be introduced to `peer`. The peer is asked first ([`ServerMsg::Request`]);
     /// once it accepts, both receive a matching [`ServerMsg::Punch`]. Times out if it does not.
     pub async fn introduce(&mut self, peer: PublicId) -> Result<Punch, RendezvousError> {
+        self.prove_if_stale(PROOF_WAIT).await;
         self.out.send(&ClientMsg::Introduce { peer }).await?;
         match self
             .answer(|m| matches!(m, ServerMsg::Punch { peer: p, .. } if *p == peer))
@@ -260,6 +304,9 @@ impl RendezvousClient {
 
     /// Agrees to another member's [`ServerMsg::Request`]. Only accept members you expect.
     pub async fn accept(&mut self, from: PublicId, kind: Ask) -> Result<(), RendezvousError> {
+        if kind == Ask::Introduce {
+            self.prove_if_stale(PROOF_WAIT).await;
+        }
         self.out.send(&ClientMsg::Accept { from, kind }).await?;
         Ok(())
     }
@@ -318,6 +365,11 @@ impl RendezvousClient {
                     .as_ref()
                     .is_some_and(|allows| allows(&from, kind))
             {
+                if kind == Ask::Introduce {
+                    // Inside this wait's own deadline, so the caller's answer is not late.
+                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    self.prove_if_stale(left).await;
+                }
                 self.out.send(&ClientMsg::Accept { from, kind }).await?;
                 continue;
             }

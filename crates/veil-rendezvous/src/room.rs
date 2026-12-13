@@ -19,7 +19,11 @@ use veil_security::PublicId;
 use crate::protocol::ServerMsg;
 
 pub(crate) struct Member {
-    pub addrs: Vec<SocketAddr>,
+    /// Where peers are told to dial this member. Always an address a handshake with this
+    /// member's key came from: its registration, or a later proof (`proof.rs`). Never an
+    /// address the member claims, and never the link's present address, which QUIC adopts
+    /// before it checks the return path.
+    pub proven: SocketAddr,
     pub outbox: mpsc::Sender<ServerMsg>,
     pub conn: quinn::Connection,
     /// The lobby pass this member registered with, if it was not on the allow list.

@@ -47,6 +47,8 @@ impl Store {
         if bytes.len() > MAX_ICS {
             return Err(String::from("That file is too large for a calendar file."));
         }
+        // New meetings are written by the clock of `here`: the ones already kept must be too.
+        self.follow_zone(here);
         let text = std::str::from_utf8(bytes)
             .map_err(|_| String::from("That file is not a calendar (.ics) file."))?;
         let file = mailcraft_ical::parse_events(text, &|ts| here.offset_at(ts), MAX_IMPORT + 1);

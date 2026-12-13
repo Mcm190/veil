@@ -14,6 +14,8 @@
 //!   theme in MailCraft's roles (surface, off hours, today, border, accent).
 //! - Bounded work per frame: at most 200 blocks are laid out in a day.
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, Color32, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use mailcraft_model::Id;
 use mailcraft_time::Date;
@@ -118,6 +120,17 @@ impl Default for View {
 impl View {
     pub(crate) fn clear_transient(&mut self) {
         self.quick_join = None;
+    }
+
+    fn shift_days(&mut self, moved: &HashMap<Id, i64>) {
+        let quick_join = self
+            .quick_join
+            .as_mut()
+            .map(|join| (join.id, &mut join.day));
+        let held = self.open.iter_mut().chain(&mut self.pending_call);
+        for (id, day) in held.map(|(id, day)| (*id, day)).chain(quick_join) {
+            *day = day.add_days(moved.get(&id).copied().unwrap_or(0));
+        }
     }
 
     fn apply_week_preference(&mut self, settings: &Settings) {
@@ -231,6 +244,15 @@ pub fn show(app: &mut VeilApp, ui: &mut Ui) {
         });
     dialogs::show(app, ui.ctx());
     show_quick_join(app, ui.ctx());
+}
+
+/// Keeps meetings at their instant when the system zone changes while Veil is open, and whatever
+/// is open on the same occurrence.
+pub fn follow_zone(app: &mut VeilApp) {
+    let moved = app.calendar.follow_zone(calendar::zone());
+    if !moved.is_empty() {
+        app.calendar_view.shift_days(&moved);
+    }
 }
 
 pub fn poll_files(app: &mut VeilApp, ctx: &egui::Context) {

@@ -184,8 +184,8 @@ fn capsule_frame(ui: &mut Ui, now: Timestamp, due: &Due) -> Option<CapsuleClick>
 }
 
 pub(super) struct QuickJoin {
-    id: Id,
-    day: Date,
+    pub(super) id: Id,
+    pub(super) day: Date,
     invite: String,
     problem: Option<String>,
     ask_name: bool,

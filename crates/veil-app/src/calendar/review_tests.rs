@@ -611,3 +611,94 @@ fn a_counted_daily_series_with_extreme_count_and_interval_never_overflows() {
     let to = Date::new(2029, 12, 31).unwrap();
     assert!(!store.between_in(from, to, Zone::UTC).is_empty());
 }
+
+#[test]
+fn received_meetings_keep_their_instant_when_the_zone_changes_while_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let london = Zone::named("Europe/London").unwrap();
+    let new_york = Zone::named("America/New_York").unwrap();
+    let ics = |uid: &str, start: &str, end: &str| {
+        format!(
+            concat!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{uid}\r\n",
+                "DTSTART:{start}\r\nDTEND:{end}\r\n",
+                "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n",
+                "END:VEVENT\r\nEND:VCALENDAR\r\n",
+            ),
+            uid = uid,
+            start = start,
+            end = end,
+        )
+    };
+    let starts = |store: &Store, here| {
+        store
+            .between_in(
+                Date::new(2026, 12, 6).unwrap(),
+                Date::new(2026, 12, 9).unwrap(),
+                here,
+            )
+            .into_iter()
+            .map(|s| (s.event.title.clone(), s.at.start))
+            .collect::<Vec<_>>()
+    };
+    let mut store = Store::open_in(Some(dir.path().into()), london);
+    for (uid, start, end) in [
+        ("Afternoon", "20261207T150000Z", "20261207T153000Z"),
+        ("After midnight", "20261208T020000Z", "20261208T023000Z"),
+    ] {
+        store
+            .import_in(ics(uid, start, end).as_bytes(), london)
+            .unwrap();
+    }
+    let before = starts(&store, london);
+    let late = store
+        .between_in(
+            Date::new(2026, 12, 8).unwrap(),
+            Date::new(2026, 12, 8).unwrap(),
+            london,
+        )
+        .remove(0);
+    let (late_id, late_day) = (late.event.id, late.at.day);
+    let late_start = london.instant(at(2026, 12, 8, 2, 0));
+    assert_eq!(store.due_in(late_start - 60, london).len(), 1);
+    store.dismiss(late_id, late_day);
+
+    // The laptop lands in New York with Veil still open.
+    let moved = store.follow_zone(new_york);
+    assert_eq!(moved.get(&late_id), Some(&-1), "it starts the day before");
+    assert_eq!(moved.len(), 1);
+    let after = [
+        (String::from("Afternoon"), at(2026, 12, 7, 10, 0)),
+        (String::from("After midnight"), at(2026, 12, 7, 21, 0)),
+    ];
+    assert_eq!(starts(&store, new_york), after);
+    let afternoon = london.instant(at(2026, 12, 7, 15, 0));
+    assert_eq!(
+        store.due_in(afternoon - 300, new_york)[0].starts_at,
+        afternoon
+    );
+    assert!(
+        store.due_in(late_start - 60, new_york).is_empty(),
+        "a dismissed reminder stays dismissed on its new day"
+    );
+    assert!(store.follow_zone(new_york).is_empty());
+
+    // And back, with nothing saved in between.
+    store.follow_zone(london);
+    assert_eq!(starts(&store, london), before);
+
+    // An import notices the change itself, and the file holds one zone's times.
+    store
+        .import_in(
+            ics("Later", "20261208T160000Z", "20261208T163000Z").as_bytes(),
+            new_york,
+        )
+        .unwrap();
+    let expected: Vec<_> = after
+        .into_iter()
+        .chain([(String::from("Later"), at(2026, 12, 8, 11, 0))])
+        .collect();
+    assert_eq!(starts(&store, new_york), expected);
+    let reopened = Store::open_in(Some(dir.path().into()), new_york);
+    assert_eq!(starts(&reopened, new_york), expected);
+}

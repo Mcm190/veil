@@ -14,7 +14,8 @@
 //!   then. An `.ics` file Veil writes says so in its description. A `veil:` link typed or
 //!   imported into notes is replaced with [`INVITE_REMOVED`] before it is kept.
 //! - Hosted meetings keep their original zone and saved calendars record their zone, so timed
-//!   meetings stay at the same instant if this device changes time zones.
+//!   meetings stay at the same instant if this device changes time zones, while Veil is open
+//!   ([`Store::follow_zone`]) or between runs.
 //! - Imported text is hostile: it is capped at [`MAX_ICS`] bytes and [`MAX_IMPORT`] events,
 //!   every text field is trimmed to a fixed length, and the reader never panics.
 //! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; a save that would pass the cap is

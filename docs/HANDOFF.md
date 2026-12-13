@@ -10,7 +10,8 @@ checks the last loaded calendar under its writer lock. On a conflicting save, Ve
 newer file and asks the user to review before retrying; filesystems that reject OS file locks
 (`Unsupported` or `ENOLCK`) fall back to a directory lock. Hosted meetings keep their original
 time zone, and saved calendars record their zone so received timed meetings and recurring
-series rebase cleanly when the device time zone changes.
+series rebase cleanly when the device time zone changes, between runs or while Veil is open
+(`Store::follow_zone`, called every frame and before an import or edit).
 
 Veil limits its reminder display to five minutes before the meeting and a short grace period.
 Received meeting alarms can be changed locally and the change survives an import update. The

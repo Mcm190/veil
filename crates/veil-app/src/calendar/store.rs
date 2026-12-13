@@ -12,7 +12,7 @@ use mailcraft_model::{Address, Attendee, Event, Freq, Id, Occurrence, Recurrence
 use mailcraft_time::{Date, DateTime, Timestamp, Zone};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -125,22 +125,12 @@ impl Store {
     fn load_snapshot_in(&mut self, file: CalendarFile, revision: Option<[u8; 32]>, here: Zone) {
         self.revision = revision;
         self.settings = file.settings.cleaned();
-        let saved_zone = Zone::named(&file.zone).filter(|z| !z.is_local());
-        let rebase_from = saved_zone.filter(|&from| !here.is_local() && from != here);
-        self.stored_zone = if !here.is_local() && (file.zone.is_empty() || saved_zone.is_some()) {
-            here.id()
-        } else {
-            file.zone
-        };
-        self.events = file
-            .events
+        self.stored_zone = file.zone;
+        self.events = file.events;
+        self.follow_zone(here);
+        self.events = std::mem::take(&mut self.events)
             .into_iter()
-            .map(|mut e| {
-                if let Some(from) = rebase_from {
-                    rebase_received(&mut e, from, here);
-                }
-                clean_event(e, here)
-            })
+            .map(|e| clean_event(e, here))
             .collect();
         self.received_reminders = file
             .received_reminders
@@ -149,6 +139,36 @@ impl Store {
             .collect();
         self.dismissed.clear();
         self.invalidate_caches();
+    }
+
+    /// Rewrites received meetings by the clock of `here` when the system zone is no longer the
+    /// one they are written in, so each stays at the same instant. Returns how many days each
+    /// meeting's occurrences moved by, for whoever holds a meeting by its day. Nothing is saved:
+    /// the file names its own zone, and the next change writes both.
+    pub fn follow_zone(&mut self, here: Zone) -> HashMap<Id, i64> {
+        let mut moved = HashMap::new();
+        if here.is_local() || self.stored_zone == here.id() {
+            return moved;
+        }
+        if !self.stored_zone.is_empty() {
+            // A zone this version does not know is left for one that does.
+            let Some(from) = Zone::named(&self.stored_zone).filter(|z| !z.is_local()) else {
+                return moved;
+            };
+            for event in &mut self.events {
+                let days = rebase_received(event, from, here);
+                if days != 0 {
+                    moved.insert(event.id, days);
+                }
+            }
+            self.dismissed = std::mem::take(&mut self.dismissed)
+                .into_iter()
+                .map(|(id, day)| (id, day.add_days(moved.get(&id).copied().unwrap_or(0))))
+                .collect();
+        }
+        self.stored_zone = here.id();
+        self.invalidate_caches();
+        moved
     }
 
     fn block(&mut self, problem: String) {
@@ -283,6 +303,7 @@ impl Store {
         host: &str,
         here: Zone,
     ) -> Result<Id, String> {
+        self.follow_zone(here);
         let existing = id
             .map(|id| {
                 self.get(id)
@@ -558,30 +579,29 @@ fn counted_daily_rule(rule: &Recurrence, first: Date) -> Option<Recurrence> {
     })
 }
 
-/// Rebase a received timed event from the file's saved zone into `to`, preserving instants
+/// Rebase a received timed event from the zone it is written in into `to`, preserving instants
 /// and keeping recurring series anchored to their original clock (matching `Mailbox::rebase`).
-fn rebase_received(event: &mut Event, from: Zone, to: Zone) {
+/// Returns how many days its occurrences moved by.
+fn rebase_received(event: &mut Event, from: Zone, to: Zone) -> i64 {
     if hosting(event) || event.all_day || from == to {
-        return;
+        return 0;
     }
     let (start, end) = event.instants(&|ts| from.offset_at(ts));
     let old_start_date = event.start.date;
     event.set_instants(start, end, &|ts| to.offset_at(ts));
+    let moved = old_start_date.days_until(event.start.date).clamp(-3, 3);
     if event.recurrence.is_some() {
-        let own = event.zone().unwrap_or(from);
         if event.zone().is_none() {
             event.start_zone = from.id();
             event.end_zone.clear();
         }
-        let there = own.wall(start).date;
-        let moved =
-            (there.days_until(event.start.date) - there.days_until(old_start_date)).clamp(-3, 3);
         if moved != 0 {
             for day in &mut event.exceptions {
                 *day = day.add_days(moved);
             }
         }
     }
+    moved
 }
 
 /// Whether an update changes when a meeting can remind, including cancellation or reactivation.

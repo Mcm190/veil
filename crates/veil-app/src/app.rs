@@ -539,6 +539,7 @@ impl eframe::App for VeilApp {
             }
         }
         self.update_media(&ctx);
+        crate::screens::calendar::follow_zone(self);
         crate::screens::calendar::poll_files(self, &ctx);
         match std::mem::replace(&mut self.screen, Screen::Home) {
             Screen::Home => {

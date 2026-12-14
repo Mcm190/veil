@@ -335,7 +335,7 @@ impl VeilApp {
 
     /// Someone else's newest picture, for their tile.
     pub fn remote_video(&self, id: u32) -> Option<(egui::TextureId, [usize; 2])> {
-        self.remote.get(&id).map(|t| (t.id(), t.size()))
+        self.remote.get(&id).map(|t| (t.id(), t.resolution()))
     }
 
     pub fn go_home(&mut self) {
@@ -430,12 +430,12 @@ impl VeilApp {
 
     /// What you are sending while you share.
     pub fn share_video(&self) -> Option<(egui::TextureId, [usize; 2])> {
-        self.share_view.as_ref().map(|t| (t.id(), t.size()))
+        self.share_view.as_ref().map(|t| (t.id(), t.resolution()))
     }
 
     /// Your camera texture and its size, for a tile. It shows exactly what you send.
     pub fn preview_video(&self) -> Option<(egui::TextureId, [usize; 2])> {
-        self.preview.as_ref().map(|t| (t.id(), t.size()))
+        self.preview.as_ref().map(|t| (t.id(), t.resolution()))
     }
 }
 

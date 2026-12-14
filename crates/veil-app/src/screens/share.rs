@@ -309,7 +309,7 @@ impl SharePicker {
         let texture = self.thumbnails.get(&choice.source);
         // A picture of the tile's own shape (16:9) is the tile: no card behind it, and the
         // ring hugs the picture. Other shapes sit on a card so the columns stay even.
-        let bare = texture.is_some_and(|t| fills(t.size(), picture));
+        let bare = texture.is_some_and(|t| fills(t.resolution(), picture));
         if !bare {
             let fill = if lit { theme::RAISED_HOVER } else { theme::TILE };
             painter.rect_filled(picture, radius, fill);
@@ -321,7 +321,7 @@ impl SharePicker {
                     .paint_at(ui, picture);
             }
             Some(texture) => {
-                let image = contain(texture.size(), picture.shrink(THUMB_PAD));
+                let image = contain(texture.resolution(), picture.shrink(THUMB_PAD));
                 egui::Image::new((texture.id(), image.size()))
                     .corner_radius(CornerRadius::same(4))
                     .paint_at(ui, image);
@@ -377,7 +377,7 @@ impl SharePicker {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(8), theme::TILE);
         let Some(texture) = &self.preview else { return };
-        let image = contain(texture.size(), rect);
+        let image = contain(texture.resolution(), rect);
         painter.image(texture.id(), image, WHOLE, Color32::WHITE);
         let to_uv = |at: Pos2| {
             let p = (at - image.min) / image.size();

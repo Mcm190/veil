@@ -36,6 +36,12 @@ fn agent(total: Duration) -> ureq::Agent {
         // Follow explicitly, checking the shared policy before every redirected request.
         .max_redirects(0)
         .http_status_as_error(false)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::Rustls)
+                .unversioned_rustls_crypto_provider(veil_net::tls::provider())
+                .build(),
+        )
         .build()
         .into()
 }

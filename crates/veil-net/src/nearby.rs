@@ -182,11 +182,9 @@ pub struct Code([u8; 6]);
 impl Code {
     /// A fresh code from the system's secure random source.
     pub fn generate() -> Result<Self, NetError> {
-        let random = rustls::crypto::ring::default_provider().secure_random;
         loop {
             let mut bytes = [0u8; 4];
-            random
-                .fill(&mut bytes)
+            getrandom::fill(&mut bytes)
                 .map_err(|_| NetError::Config("no secure random source".into()))?;
             let n = u32::from_le_bytes(bytes);
             // Rejection keeps every code equally likely.

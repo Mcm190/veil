@@ -57,7 +57,13 @@ pub fn certified_key(identity: &Identity) -> Result<Arc<CertifiedKey>, NetError>
     Ok(Arc::new(CertifiedKey::new(vec![spki], key)))
 }
 
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+/// The one rustls crypto provider Veil uses: ring, for QUIC here and for the update check's
+/// HTTPS (`veil-app`), so no other provider (such as aws-lc-rs, which is C) is built in.
+// shortcut: rustls 0.23.48 deprecated ring's provider because it has no post-quantum key
+// exchange. Allowed here only, so behaviour is unchanged; replace when PQ-01 picks the
+// post-quantum provider and records it in its ADR.
+#[allow(deprecated)]
+pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

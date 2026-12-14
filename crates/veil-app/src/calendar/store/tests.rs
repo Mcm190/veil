@@ -160,3 +160,124 @@ fn lock_fallback_recognizes_unsupported_and_enolck_errors() {
         ErrorKind::WouldBlock
     )));
 }
+
+#[test]
+fn duration_only_changes_restore_the_reminder_for_host_and_guest() {
+    use super::super::tests::{at, draft};
+    let mut host = Store::open(None);
+    let mut guest = Store::open(None);
+    let start = at(2026, 12, 7, 10, 0);
+    let now = zone().instant(start);
+    let mut plan = draft("Review", start);
+    let id = host.put(None, &plan, "Max").unwrap();
+    guest.import(host.export(id).unwrap().as_bytes()).unwrap();
+    let received = guest.due(now)[0].id;
+    host.dismiss(id, start.date);
+    guest.dismiss(received, start.date);
+    assert!(host.due(now).is_empty());
+    assert!(guest.due(now).is_empty());
+
+    plan.minutes += 15;
+    host.put(Some(id), &plan, "Max").unwrap();
+    let update = guest.import(host.export(id).unwrap().as_bytes()).unwrap();
+    assert_eq!(update.updated, 1);
+    assert_eq!(host.due(now)[0].id, id);
+    assert_eq!(guest.due(now)[0].id, received);
+}
+
+#[test]
+fn clearing_a_dismissal_refreshes_the_current_minute() {
+    use super::super::tests::{at, draft};
+    let mut store = Store::open(None);
+    let start = at(2026, 12, 7, 10, 0);
+    let now = zone().instant(start);
+    let id = store.put(None, &draft("Review", start), "Max").unwrap();
+    assert_eq!(store.due(now)[0].id, id);
+    store.dismiss(id, start.date);
+    assert!(store.due(now).is_empty());
+    store.clear_dismissals(id);
+    assert_eq!(store.due(now)[0].id, id);
+}
+
+#[test]
+fn a_received_meetings_alarm_changes_only_through_its_local_override() {
+    use super::super::tests::{at, draft};
+    let mut host = Store::open(None);
+    let mut guest = Store::open(None);
+    let plan = draft("Review", at(2026, 12, 7, 10, 0));
+    let id = host.put(None, &plan, "Max").unwrap();
+    let file = host.export(id).unwrap();
+    guest.import(file.as_bytes()).unwrap();
+    let received = guest.events[0].id;
+    guest.set_received_reminder(received, None).unwrap();
+    guest.put(Some(received), &plan, "Max").unwrap();
+    assert_eq!(guest.get(received).unwrap().reminder_minutes, None);
+    assert_eq!(guest.import(file.as_bytes()).unwrap().updated, 1);
+    assert_eq!(guest.get(received).unwrap().reminder_minutes, None);
+}
+
+#[test]
+fn a_saved_uid_is_never_shortened_to_another_meetings_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let uid = "é".repeat(super::super::MAX_UID);
+    let mut file = CalendarFile {
+        events: vec![Event {
+            uid,
+            ..Event::default()
+        }],
+        format_version: FILE_FORMAT_VERSION,
+        ..CalendarFile::default()
+    };
+    let path = dir.path().join(FILE);
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(Store::open(Some(dir.path().into())).len(), 1);
+    file.events[0].uid.push('x');
+    let bytes = serde_json::to_vec(&file).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let store = Store::open(Some(dir.path().into()));
+    assert_eq!(store.len(), 0);
+    assert!(store.problem.unwrap().contains("meeting ID"));
+    assert_eq!(
+        fs::read(dir.path().join("calendar.json.bad")).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn exceptions_are_sorted_unique_and_bounded() {
+    let first = Date::new(2026, 12, 7).unwrap();
+    let mut event = Event::default();
+    for day in (0..=5_000).rev() {
+        event.exceptions.extend([first.add_days(day); 2]);
+    }
+    let event = clean_event(event, Zone::UTC);
+    assert_eq!(event.exceptions.len(), 5_000);
+    assert_eq!(event.exceptions[0], first);
+    assert_eq!(event.exceptions[4_999], first.add_days(4_999));
+}
+
+#[test]
+fn format_two_still_reads_received_meetings_and_local_overrides() {
+    // Keep this fixture independent of MailCraft's current serializer. A round trip
+    // through the same revision would miss fields renamed by a dependency update.
+    let bytes = br#"{
+        "formatVersion": 2, "zone": "UTC", "receivedReminders": [7],
+        "events": [{
+            "id": 7, "uid": "review@example.org", "imported": "ics",
+            "title": "Review", "startZone": "UTC", "reminderMinutes": 0,
+            "start": {"date":{"year":2026,"month":12,"day":7},"hour":9,"minute":0,"second":0},
+            "end": {"date":{"year":2026,"month":12,"day":7},"hour":9,"minute":30,"second":0}
+        }]
+    }"#;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(FILE), bytes).unwrap();
+    let store = Store::open_in(Some(dir.path().into()), Zone::UTC);
+    let event = store.get(7).unwrap();
+    assert_eq!(event.uid, "review@example.org");
+    assert!(!hosting(event));
+    assert_eq!(event.start_zone, "UTC");
+    assert_eq!(event.start, super::super::tests::at(2026, 12, 7, 9, 0));
+    assert_eq!(event.end, event.start.add_minutes(30));
+    assert_eq!(event.reminder_minutes, Some(0));
+    assert!(store.received_reminders.contains(&7));
+}

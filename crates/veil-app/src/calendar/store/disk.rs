@@ -2,6 +2,7 @@
 //! directory where the filesystem has none), and setting an unreadable file aside.
 
 use super::*;
+use crate::calendar::valid_uid;
 
 pub(super) enum CalendarLoad {
     Missing,
@@ -42,9 +43,14 @@ pub(super) fn decode_calendar(bytes: Option<&[u8]>) -> Result<CalendarLoad, Load
             return Ok(CalendarLoad::UnsupportedVersion(version));
         }
     }
-    serde_json::from_value(envelope)
-        .map(CalendarLoad::File)
-        .map_err(|why| LoadError::Invalid(why.to_string()))
+    let file: CalendarFile =
+        serde_json::from_value(envelope).map_err(|why| LoadError::Invalid(why.to_string()))?;
+    if file.events.iter().any(|event| !valid_uid(&event.uid)) {
+        return Err(LoadError::Invalid(String::from(
+            "invalid or overlong meeting ID",
+        )));
+    }
+    Ok(CalendarLoad::File(file))
 }
 
 pub(super) enum CalendarLock {

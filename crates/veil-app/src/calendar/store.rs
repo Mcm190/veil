@@ -1,8 +1,8 @@
 //! Calendar persistence and meeting edits.
 
 use super::{
-    CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE, MAX_IMPORTED_MINUTES,
-    MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, CAPSULE_LEAD, Settings, Shown, Store,
+    CAPSULE_LEAD, CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE,
+    MAX_IMPORTED_MINUTES, MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, Settings, Shown, Store,
     clean_line, clean_notes, hosting, last_day,
     sharing::{hosted_zone, occurrence_instants},
     zone,
@@ -157,11 +157,9 @@ impl Store {
         if self.stored_zone == here.id() {
             return moved;
         }
-        if !self.stored_zone.is_empty() {
-            // A zone this version does not know is left for one that does.
-            let Some(from) = Zone::named(&self.stored_zone).filter(|z| !z.is_local()) else {
-                return moved;
-            };
+        // If the old zone is unknown, keep the wall times and adopt today's zone as
+        // the baseline. Future changes can then preserve the meetings' instants.
+        if let Some(from) = Zone::named(&self.stored_zone).filter(|z| !z.is_local()) {
             for event in &mut self.events {
                 let days = rebase_received(event, from, here);
                 if days != 0 {
@@ -336,7 +334,7 @@ impl Store {
         });
         event.title = draft.title.clone();
         event.description = draft.notes.clone();
-        event.reminder_minutes = draft.reminder;
+        // Received alarms belong to set_received_reminder, which also records the override.
         if hosting(&event) {
             let prior_times = existing.and_then(|e| {
                 let original = hosted_zone(e)?;
@@ -425,9 +423,9 @@ impl Store {
 
     pub(super) fn clear_dismissals(&mut self, id: Id) {
         self.dismissed.retain(|(dismissed, _)| *dismissed != id);
+        self.due_cache = None;
     }
 }
-
 
 /// Rebase a received timed event from the zone it is written in into `to`, preserving instants
 /// and keeping recurring series anchored to their original clock (matching `Mailbox::rebase`).
@@ -457,6 +455,9 @@ fn rebase_received(event: &mut Event, from: Zone, to: Zone) -> i64 {
 /// Whether an update changes when a meeting can remind, including cancellation or reactivation.
 pub(super) fn schedule_changed(previous: &Event, current: &Event) -> bool {
     previous.start != current.start
+        || previous.end != current.end
+        || previous.end_zone != current.end_zone
+        || previous.end_repeated != current.end_repeated
         || previous.reminder_minutes != current.reminder_minutes
         || previous.cancelled != current.cancelled
         || previous.start_zone != current.start_zone
@@ -471,6 +472,11 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
         rule.by_day.sort_unstable();
         rule.by_day.dedup();
     }
+    // Match the pinned iCalendar reader's EXDATE limit for saved calendars too.
+    const MAX_EXDATES: usize = 5_000;
+    event.exceptions.sort_unstable();
+    event.exceptions.dedup();
+    event.exceptions.truncate(MAX_EXDATES);
     event.title = clean_line(&event.title, MAX_TITLE);
     if event.title.is_empty() {
         event.title = String::from("Untitled meeting");

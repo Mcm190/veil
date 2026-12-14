@@ -243,3 +243,32 @@ fn received_meetings_rebase_into_a_system_zone_without_a_name() {
     assert_eq!(shown[0].at.start, local);
     assert!(store.follow_zone(Zone::LOCAL).is_empty());
 }
+
+#[test]
+fn rejected_imports_leave_the_calendar_in_its_original_zone() {
+    let mut store = Store::open_in(None, Zone::UTC);
+    let other = Zone::named("America/New_York").unwrap();
+    for bytes in [b"\xff".as_slice(), b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"] {
+        assert!(store.import_in(bytes, other).is_err());
+        assert_eq!(store.stored_zone, Zone::UTC.id());
+    }
+}
+
+#[test]
+fn an_unknown_saved_zone_keeps_wall_times_then_tracks_known_zones() {
+    let mut store = Store::open_in(None, Zone::UTC);
+    let start = at(2026, 12, 7, 2, 0);
+    store.events.push(Event {
+        imported: "ics".into(),
+        start,
+        end: start.add_minutes(30),
+        ..Event::default()
+    });
+    store.stored_zone = "Unknown/Zone".into();
+    assert!(store.follow_zone(Zone::UTC).is_empty());
+    assert_eq!(store.stored_zone, Zone::UTC.id());
+    assert_eq!(store.events[0].start, start);
+    let other = Zone::named("America/New_York").unwrap();
+    store.follow_zone(other);
+    assert_eq!(store.events[0].start, other.wall(Zone::UTC.instant(start)));
+}

@@ -1,9 +1,9 @@
 //! iCalendar interchange and plain-text invitations.
 
 use super::{
-    HOW_TO_JOIN, Imported, MAX_EVENTS, MAX_ICS, MAX_IMPORT, MAX_UID, Store, hosting, people,
+    HOW_TO_JOIN, Imported, MAX_EVENTS, MAX_ICS, MAX_IMPORT, Store, hosting, people,
     store::{clean_event, new_uid, schedule_changed},
-    zone,
+    valid_uid, zone,
 };
 use mailcraft_model::{Event, Id, zoned};
 use mailcraft_time::{Date, DateTime, Timestamp, Zone};
@@ -37,8 +37,8 @@ impl Store {
         Some(mailcraft_ical::write_in(&[&event], &[], &opts, Some(clock)))
     }
 
-    /// Reads `bytes` as an `.ics` file. A meeting whose UID is already here is updated, unless
-    /// you host it; a new one is added as someone else's.
+    /// Only replace a received meeting when both UID and organizer match. A UID alone
+    /// cannot establish that an organizerless file is an update from the same source.
     pub fn import(&mut self, bytes: &[u8]) -> Result<Imported, String> {
         self.import_in(bytes, zone())
     }
@@ -47,8 +47,6 @@ impl Store {
         if bytes.len() > MAX_ICS {
             return Err(String::from("That file is too large for a calendar file."));
         }
-        // New meetings are written by the clock of `here`: the ones already kept must be too.
-        self.follow_zone(here);
         let text = std::str::from_utf8(bytes)
             .map_err(|_| String::from("That file is not a calendar (.ics) file."))?;
         let file = mailcraft_ical::parse_events(text, &|ts| here.offset_at(ts), MAX_IMPORT + 1);
@@ -60,13 +58,15 @@ impl Store {
             ..Imported::default()
         };
         let truncated = file.events.len() > MAX_IMPORT;
+        // Only rebase after parsing succeeds. Existing and incoming meetings must share a clock.
+        self.follow_zone(here);
         let before = self.snapshot();
         let mut moved = HashSet::new();
         let mut full = false;
         let mut unmatched_organizer = false;
         for mut incoming in file.events.into_iter().take(MAX_IMPORT) {
             let uid = incoming.uid.trim();
-            if uid.chars().count() > MAX_UID || uid.chars().any(char::is_control) {
+            if !valid_uid(uid) {
                 // Cut or cleaned, it could match a different meeting: leave it out.
                 report.skipped += 1;
                 let note =
@@ -121,7 +121,7 @@ impl Store {
             report.notes.insert(
                 0,
                 String::from(
-                    "An update was skipped because it does not have a matching organizer.",
+                    "An update was skipped because it has no matching organizer. A meeting ID alone cannot confirm which meeting to replace.",
                 ),
             );
         }

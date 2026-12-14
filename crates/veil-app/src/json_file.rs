@@ -47,7 +47,7 @@ pub(crate) fn load_checked<T: DeserializeOwned>(
     read_bytes(dir, name, max)?
         .map(|bytes| {
             serde_json::from_slice(&bytes)
-                .map_err(|e| LoadError::Invalid(format!("not valid settings: {e}")))
+                .map_err(|e| LoadError::Invalid(format!("could not decode {name}: {e}")))
         })
         .transpose()
 }
@@ -212,6 +212,17 @@ mod tests {
             .unwrap()
             .set_times(fs::FileTimes::new().set_modified(modified))
             .unwrap();
+    }
+
+    #[test]
+    fn decode_errors_name_the_file_for_invalid_syntax_and_wrong_types() {
+        let dir = tempfile::tempdir().unwrap();
+        for data in ["{", "[]"] {
+            fs::write(dir.path().join("example.json"), data).unwrap();
+            let error = load::<u32>(dir.path(), "example.json", 100).unwrap_err();
+            assert!(error.contains("example.json"), "{error}");
+            assert!(!error.contains("settings"));
+        }
     }
 
     #[test]

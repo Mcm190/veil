@@ -2,27 +2,36 @@
 
 Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 
-## Calendar review (CAL-01), 10/12/2026
+## Calendar review (CAL-01), 14/12/2026
 
-[PR #160](https://github.com/UCSLabs/veil/pull/160) is still open and under review; `main` has
-been merged into its branch. It updates Veil's UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02`, and `VEIL-04`, and
+[PR #160](https://github.com/UCSLabs/veil/pull/160) is open against `main`. The branch updates
+Veil's UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02` and `VEIL-04` and
 checks the last loaded calendar under its writer lock. On a conflicting save, Veil reloads the
-newer file and asks the user to review before retrying; filesystems that reject OS file locks
+newer file and asks the user to review before retrying. Filesystems that reject OS file locks
 (`Unsupported` or `ENOLCK`) fall back to a directory lock. Hosted meetings keep their original
 time zone, and saved calendars record their zone so received timed meetings and recurring
 series rebase cleanly when the device time zone changes, between runs or while Veil is open
 (`Store::follow_zone`, called every frame and before an import or edit).
 
 Veil limits its reminder display to five minutes before the meeting and a short grace period,
-so the reminder choices are None, At the start and 5 minutes before; a longer saved or
-imported reminder shows, and reads, as 5 minutes before.
+so the choices are None, At the start and 5 minutes before. Longer saved and imported
+reminders appear five minutes before the start.
 Received meeting alarms can be changed locally and the change survives an import update. The
 Home list counts the reminder in its three items, the Calendar reminder stays compact inside
 the side scroll area, QuickJoin keeps the name field visible while typing, and daily rules
 with both `BYDAY` and `COUNT` resolve their final recurrence without replaying from the start.
 
-Verified on Linux with workspace Clippy (`-D warnings`), `veil-app` (`--features dev-ui`) and
-`veil-media` test suites, `tools/licences.py --check`, and `cargo deny` bans/sources checks.
+Changing a meeting's end time restores its reminder. Received alarms change only through
+the local reminder control. Invalid imports leave the calendar's zone alone. If the saved
+zone is unknown, Veil keeps the displayed times and uses the current zone for future changes.
+Received updates still need a matching organizer to avoid accidental overwrites. Saved UIDs
+follow the import limit of 255 characters. Recurrence exceptions are sorted, deduplicated and
+capped at 5,000 per meeting, matching the pinned reader's limit. A fixed format 2 fixture
+checks that a MailCraft update can still read a received meeting and its local alarm.
+
+On Linux the 14 December follow-up passed 529 `veil-app` tests with `dev-ui` enabled
+(11 ignored), app Clippy with warnings denied, rustfmt on the changed files,
+`tools/licences.py --check` and the `cargo deny` bans and sources checks.
 CAL-01 still needs native Windows and macOS verification, a scheduled call between two
 devices, and the maintainers' decision on the MailCraft git source and default build cost.
 

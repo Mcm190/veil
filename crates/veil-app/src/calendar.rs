@@ -4,9 +4,9 @@
 //! Purpose: the model is MailCraft's, shared rather than copied: [`mailcraft_model::Event`] for
 //! a meeting, `mailcraft-time` for dates, clocks and the system's zone, and `mailcraft-ical` to
 //! read and write iCalendar text. [`Settings`] are MailCraft's calendar options under the same
-//! names and defaults (working days and hours, first day of the week, 12-hour clock, time
-//! scale, default reminder), so both apps behave alike. Saved to `calendar.json` in Veil's
-//! folder. The screen is `screens/calendar.rs`.
+//! names (working days and hours, first day of the week, 12-hour clock, time scale, default
+//! reminder). Reminders appear at most five minutes before the start. Veil saves the calendar
+//! in `calendar.json` in its folder. The screen is `screens/calendar.rs`.
 //!
 //! Invariants:
 //! - A meeting holds a plan only: never an invite link, key or ticket. Veil invites are signed,
@@ -81,8 +81,7 @@ pub const TIME_SCALES: [u8; 4] = [60, 30, 15, 10];
 pub const REMINDERS: [u32; 2] = [0, CAPSULE_LEAD];
 /// The meeting lengths offered, in minutes.
 pub const LENGTHS: [i64; 7] = [15, 30, 45, 60, 90, 120, 180];
-/// Longest UID matched on import; a longer one is skipped rather than cut, so two meetings
-/// never become one.
+/// Longest meeting ID on disk or in an import. Cutting a UID could merge unrelated meetings.
 const MAX_UID: usize = 255;
 /// The longest reminder an imported meeting keeps, in minutes: a week.
 const MAX_REMINDER: u32 = 7 * 24 * 60;
@@ -92,7 +91,7 @@ pub const INVITE_REMOVED: &str =
 /// What a meeting description sent from Veil ends with.
 pub const HOW_TO_JOIN: &str = "Join with Veil. The host sends the invite link when the meeting starts; Veil invites expire and work once.";
 
-/// MailCraft's calendar options (`mailcraft_engine::Prefs`), under its names and defaults.
+/// MailCraft's calendar options (`mailcraft_engine::Prefs`) with Veil's reminder window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -127,7 +126,7 @@ impl Default for Settings {
             ],
             work_start: 8,
             work_end: 17,
-            default_reminder: Some(15),
+            default_reminder: Some(CAPSULE_LEAD),
             time_scale: 30,
             week_numbers: false,
             work_week_only: false,
@@ -233,6 +232,11 @@ pub fn local_now() -> DateTime {
 /// Today on this device's clock.
 pub fn today() -> Date {
     local_now().date
+}
+
+/// The same ID rules apply to imported events and saved snapshots, including conflict reloads.
+fn valid_uid(uid: &str) -> bool {
+    uid.chars().count() <= MAX_UID && !uid.chars().any(char::is_control)
 }
 
 fn trim_chars(text: &str, max: usize) -> String {

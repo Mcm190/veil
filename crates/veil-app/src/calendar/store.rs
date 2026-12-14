@@ -2,7 +2,7 @@
 
 use super::{
     CalendarFile, Draft, FILE, FILE_FORMAT_VERSION, MAX_EVENTS, MAX_FILE, MAX_IMPORTED_MINUTES,
-    MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, REMINDERS, Settings, Shown, Store,
+    MAX_MINUTES, MAX_PEOPLE, MAX_REMINDER, MAX_TITLE, CAPSULE_LEAD, Settings, Shown, Store,
     clean_line, clean_notes, hosting, last_day,
     sharing::{hosted_zone, occurrence_instants},
     zone,
@@ -16,6 +16,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+mod disk;
+mod occurrences;
+
+use disk::*;
 
 #[derive(Default)]
 pub(super) struct MeetingDaysCache {
@@ -142,12 +147,14 @@ impl Store {
     }
 
     /// Rewrites received meetings by the clock of `here` when the system zone is no longer the
-    /// one they are written in, so each stays at the same instant. Returns how many days each
-    /// meeting's occurrences moved by, for whoever holds a meeting by its day. Nothing is saved:
-    /// the file names its own zone, and the next change writes both.
+    /// one they are written in, so each stays at the same instant. `here` may be the system zone
+    /// that has no name ([`Zone::LOCAL`]): its clock is still the computer's, and the calendar
+    /// then records no zone. Returns how many days each meeting's occurrences moved by, for
+    /// whoever holds a meeting by its day. Nothing is saved: the file names its own zone, and
+    /// the next change writes both.
     pub fn follow_zone(&mut self, here: Zone) -> HashMap<Id, i64> {
         let mut moved = HashMap::new();
-        if here.is_local() || self.stored_zone == here.id() {
+        if self.stored_zone == here.id() {
             return moved;
         }
         if !self.stored_zone.is_empty() {
@@ -350,7 +357,7 @@ impl Store {
             });
             event.start_zone = original.id().to_owned();
             event.set_instants(start, end, &|ts| original.offset_at(ts));
-            event.reminder_minutes = draft.reminder.filter(|m| REMINDERS.contains(m));
+            event.reminder_minutes = draft.reminder.map(|m| m.min(CAPSULE_LEAD));
             event.attendees = draft
                 .people
                 .iter()
@@ -419,165 +426,8 @@ impl Store {
     pub(super) fn clear_dismissals(&mut self, id: Id) {
         self.dismissed.retain(|(dismissed, _)| *dismissed != id);
     }
-
-    /// Every occurrence from `from` to `to` (inclusive), in start order.
-    pub fn between(&self, from: Date, to: Date) -> Vec<Shown<'_>> {
-        self.between_in(from, to, zone())
-    }
-
-    pub(super) fn between_in(&self, from: Date, to: Date, here: Zone) -> Vec<Shown<'_>> {
-        let mut shown: Vec<_> = self.occurrences(from, to, here).collect();
-        shown.sort_by_key(|s| (s.at.start, s.at.end, s.event.id));
-        shown
-    }
-
-    /// The days from `from` to `to` with any part of a meeting: one over several days marks
-    /// each of them, as the grid draws it on each.
-    pub fn days_with_meetings(&mut self, from: Date, to: Date, here: Zone) -> &HashSet<Date> {
-        let range = Some((from, to, here));
-        if self.meeting_days_cache.range != range {
-            let mut days = HashSet::new();
-            for shown in self.occurrences(from, to, here) {
-                let first = shown.at.start.date.max(from);
-                let last = last_day(shown.at.start, shown.at.end).min(to);
-                for offset in 0..=first.days_until(last) {
-                    days.insert(first.add_days(offset));
-                }
-            }
-            self.meeting_days_cache = MeetingDaysCache { range, days };
-        }
-        &self.meeting_days_cache.days
-    }
-
-    pub fn remaining_today(
-        &self,
-        now: Timestamp,
-        here: Zone,
-    ) -> impl Iterator<Item = (Shown<'_>, bool)> {
-        let today = here.wall(now).date;
-        let mut meetings: Vec<_> = self
-            .occurrences(today, today, here)
-            .filter_map(|shown| {
-                let at = shown.at;
-                let (start, end) =
-                    occurrence_instants(shown.event, at.day, (at.start, at.end), here);
-                (end > now).then_some((start, shown))
-            })
-            .collect();
-        meetings.sort_by_key(|(start, shown)| (*start, shown.event.id));
-        meetings
-            .into_iter()
-            .map(move |(start, shown)| (shown, start <= now))
-    }
-
-    pub(super) fn occurrences(
-        &self,
-        from: Date,
-        to: Date,
-        here: Zone,
-    ) -> impl Iterator<Item = Shown<'_>> {
-        let range = (from, to, here);
-        let mut entries = self.occurrence_cache.0.borrow_mut();
-        let cached = entries
-            .iter()
-            .position(|(key, _)| *key == range)
-            .and_then(|index| entries.remove(index))
-            .unwrap_or_else(|| (range, self.expand_occurrences(from, to, here)));
-        let shown = cached
-            .1
-            .iter()
-            .map(|&(index, at)| Shown {
-                event: &self.events[index],
-                at,
-            })
-            .collect::<Vec<_>>();
-        entries.push_front(cached);
-        entries.truncate(5); // Today, reminders, grid, upcoming and the mini-month.
-        shown.into_iter()
-    }
-
-    fn expand_occurrences(&self, from: Date, to: Date, here: Zone) -> CachedOccurrences {
-        let mut expanded = Vec::new();
-        let window_start = DateTime::at_midnight(from);
-        let window_end = DateTime::at_midnight(to).add_days(1);
-        let offset_at = |ts| here.offset_at(ts);
-        for (index, event) in self.events.iter().enumerate().filter(|(_, e)| !e.cancelled) {
-            if let Some(original) = hosted_zone(event) {
-                let (start, end) = event.instants(&|ts| original.offset_at(ts));
-                let (start, end) = (here.wall(start), here.wall(end));
-                if start < window_end && (end > window_start || start >= window_start) {
-                    expanded.push((
-                        index,
-                        Occurrence {
-                            event: event.id,
-                            start,
-                            end,
-                            day: event.start.date,
-                        },
-                    ));
-                }
-                continue;
-            }
-            let mut adjusted;
-            let event = match event.recurrence.as_ref() {
-                Some(rule)
-                    if rule.freq == Freq::Daily
-                        && !rule.by_day.is_empty()
-                        && rule.count.is_some() =>
-                {
-                    let first = event.zone().map_or(event.start.date, |original| {
-                        original.wall(event.instants(&offset_at).0).date
-                    });
-                    let Some(rule) = counted_daily_rule(rule, first) else {
-                        continue;
-                    };
-                    adjusted = event.clone();
-                    adjusted.recurrence = Some(rule);
-                    &adjusted
-                }
-                _ => event,
-            };
-            expanded.extend(event.occurrences_in(from, to, &offset_at).into_iter().map(
-                |mut at| {
-                    // MailCraft's non-zoned expansion rounds the length to whole minutes.
-                    if event.recurrence.is_none() || event.zone().is_none() {
-                        at.end = event.end.add_days(event.start.date.days_until(at.day));
-                    }
-                    (index, at)
-                },
-            ));
-        }
-        expanded
-    }
 }
 
-/// The weekday filter repeats after seven daily steps. Calculate the last counted
-/// occurrence directly so MailCraft can skip to the window. EXDATE still consumes COUNT.
-fn counted_daily_rule(rule: &Recurrence, first: Date) -> Option<Recurrence> {
-    let last = i64::from(rule.count?.checked_sub(1)?);
-    let step = i64::from(rule.interval.clamp(1, 1000));
-    let first_weekday = i64::from(first.weekday().index());
-    let hits: Vec<_> = (0..7)
-        .filter(|n| {
-            rule.by_day
-                .iter()
-                .any(|day| i64::from(day.index()) == (first_weekday + n * step).rem_euclid(7))
-        })
-        .collect();
-    let hits_per_cycle = hits.len() as i64;
-    if hits_per_cycle == 0 {
-        return None;
-    }
-    let period = (last / hits_per_cycle)
-        .saturating_mul(7)
-        .saturating_add(hits[(last % hits_per_cycle) as usize]);
-    let last_day = first.add_days(period.saturating_mul(step));
-    Some(Recurrence {
-        count: None,
-        until: Some(rule.until.map_or(last_day, |until| until.min(last_day))),
-        ..rule.clone()
-    })
-}
 
 /// Rebase a received timed event from the zone it is written in into `to`, preserving instants
 /// and keeping recurring series anchored to their original clock (matching `Mailbox::rebase`).
@@ -684,171 +534,6 @@ pub(super) fn clean_event(mut event: Event, here: Zone) -> Event {
         (event.end, event.end_repeated) = zoned::wall_of(start + duration * 60, &offset_at);
     }
     event
-}
-
-enum CalendarLoad {
-    Missing,
-    UnsupportedVersion(u64),
-    File(CalendarFile),
-}
-
-fn read_bytes(dir: &Path) -> Result<Option<Vec<u8>>, LoadError> {
-    crate::json_file::read_bytes(dir, FILE, MAX_FILE)
-}
-
-fn hash(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
-}
-
-fn read_snapshot(dir: &Path) -> (Result<CalendarLoad, LoadError>, Option<[u8; 32]>) {
-    match read_bytes(dir) {
-        Ok(bytes) => (
-            decode_calendar(bytes.as_deref()),
-            bytes.as_deref().map(hash),
-        ),
-        Err(error) => (Err(error), None),
-    }
-}
-
-/// Inspect the version before deserializing data that can change between formats.
-fn decode_calendar(bytes: Option<&[u8]>) -> Result<CalendarLoad, LoadError> {
-    let Some(bytes) = bytes else {
-        return Ok(CalendarLoad::Missing);
-    };
-    let envelope: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|why| LoadError::Invalid(why.to_string()))?;
-    if let Some(version) = envelope.get("formatVersion") {
-        let version = version
-            .as_u64()
-            .ok_or_else(|| LoadError::Invalid(String::from("invalid calendar format version")))?;
-        if !matches!(version, 1) && version != u64::from(FILE_FORMAT_VERSION) {
-            return Ok(CalendarLoad::UnsupportedVersion(version));
-        }
-    }
-    serde_json::from_value(envelope)
-        .map(CalendarLoad::File)
-        .map_err(|why| LoadError::Invalid(why.to_string()))
-}
-
-enum CalendarLock {
-    Native { _file: File },
-    Directory(PathBuf),
-}
-
-impl Drop for CalendarLock {
-    fn drop(&mut self) {
-        if let Self::Directory(path) = self {
-            let _ = fs::remove_dir(path);
-        }
-    }
-}
-
-/// The lock file is separate from the live file, whose inode changes on every save.
-fn lock_calendar(dir: &Path) -> io::Result<CalendarLock> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join("calendar.lock"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(CalendarLock::Native { _file: file }),
-        Err(TryLockError::WouldBlock) => Err(io::Error::new(
-            ErrorKind::WouldBlock,
-            "Another Veil instance is using the calendar. Try again shortly.",
-        )),
-        Err(TryLockError::Error(why)) if is_lock_unsupported(&why) => lock_directory(dir),
-        Err(TryLockError::Error(why)) => Err(why),
-    }
-}
-
-/// Detect filesystems (such as some NFS, SMB or FUSE mounts) that reject OS file locks.
-fn is_lock_unsupported(why: &io::Error) -> bool {
-    if why.kind() == ErrorKind::Unsupported {
-        return true;
-    }
-    #[cfg(all(
-        target_os = "linux",
-        any(
-            target_arch = "x86_64",
-            target_arch = "aarch64",
-            target_arch = "x86",
-            target_arch = "arm",
-            target_arch = "riscv64"
-        )
-    ))]
-    if why.raw_os_error() == Some(37) {
-        // ENOLCK on mounts without lockd.
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    if why.raw_os_error() == Some(77) {
-        // ENOLCK on network mounts without file locking.
-        return true;
-    }
-    #[cfg(windows)]
-    if why.raw_os_error() == Some(1) {
-        // ERROR_INVALID_FUNCTION on filesystems that do not support LockFileEx.
-        return true;
-    }
-    false
-}
-
-fn lock_directory(dir: &Path) -> io::Result<CalendarLock> {
-    let path = dir.join("calendar.writing");
-    match fs::create_dir(&path) {
-        Ok(()) => Ok(CalendarLock::Directory(path)),
-        Err(why) if why.kind() == ErrorKind::AlreadyExists => Err(io::Error::new(
-            ErrorKind::WouldBlock,
-            "Another Veil instance is using the calendar. If all copies of Veil have closed, remove the empty calendar.writing directory in Veil's folder and try again.",
-        )),
-        Err(why) => Err(why),
-    }
-}
-
-/// Preserves the unreadable calendar under the first free backup name.
-fn set_aside(
-    dir: &Path,
-    unlink_source: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<String, String> {
-    let source = dir.join(FILE);
-    for n in 1..=100 {
-        let name = if n == 1 {
-            format!("{FILE}.bad")
-        } else {
-            format!("{FILE}.bad-{n}")
-        };
-        let to = dir.join(&name);
-        // A hard link fails if the destination already exists, including dangling symlinks.
-        match fs::hard_link(&source, &to) {
-            Ok(()) => {
-                // A future atomic save can replace the source while the backup remains intact.
-                if let Err(why) = unlink_source(&source) {
-                    crate::log::note(&format!(
-                        "calendar: backed up {FILE}, but cleanup failed: {why}"
-                    ));
-                }
-                return Ok(name);
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => match move_into_backup_dir(&source, &to) {
-                Ok(()) => return Ok(format!("{name}/{FILE}")),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e.to_string()),
-            },
-        }
-    }
-    Err(String::from("too many earlier copies"))
-}
-
-// Filesystems without hard links can still rename into an exclusively created directory.
-fn move_into_backup_dir(source: &Path, backup: &Path) -> io::Result<()> {
-    fs::create_dir(backup)?;
-    if let Err(why) = fs::rename(source, backup.join(FILE)) {
-        let _ = fs::remove_dir(backup);
-        return Err(why);
-    }
-    Ok(())
 }
 
 /// A UID no other calendar has: 128 random bits.

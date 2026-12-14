@@ -37,9 +37,10 @@ fn reminder_label(reminder: Option<u32>) -> String {
     match reminder {
         None => String::from("None"),
         Some(0) => String::from("At the start"),
+        // A longer reminder (an import's) shows only this long before, so it reads as that.
         Some(minutes) => format!(
             "{} before",
-            mailcraft_time::duration_label(i64::from(minutes))
+            mailcraft_time::duration_label(i64::from(minutes.min(calendar::CAPSULE_LEAD)))
         ),
     }
 }

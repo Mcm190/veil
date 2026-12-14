@@ -372,7 +372,8 @@ fn settings_out_of_range_are_put_back_in_range() {
     assert_eq!((settings.work_start, settings.work_end), (23, 24));
     assert_eq!(settings.time_scale, 30);
     assert_eq!(settings.work_days, [Weekday::Mon]);
-    assert_eq!(settings.default_reminder, None);
+    // A longer reminder becomes the longest that shows, not none.
+    assert_eq!(settings.default_reminder, Some(CAPSULE_LEAD));
 }
 
 #[test]
@@ -427,7 +428,10 @@ fn the_invitation_uses_the_occurrence_on_a_clock_time_repeated_in_autumn() {
 fn a_changed_reminder_lead_time_brings_a_dismissed_reminder_back() {
     let mut store = Store::open(None);
     let start = at(2026, 12, 7, 10, 0);
-    let meeting = draft("Review", start);
+    let meeting = Draft {
+        reminder: Some(5),
+        ..draft("Review", start)
+    };
     let id = store.put(None, &meeting, "Max").unwrap();
     store.dismiss(id, start.date);
     let earlier = zone().instant(at(2026, 12, 7, 9, 55));
@@ -443,12 +447,12 @@ fn a_changed_reminder_lead_time_brings_a_dismissed_reminder_back() {
         "a title change keeps the dismissal"
     );
 
-    let longer_lead = Draft {
-        reminder: Some(30),
+    let at_start = Draft {
+        reminder: Some(0),
         ..same_lead
     };
-    store.put(Some(id), &longer_lead, "Max").unwrap();
-    assert_eq!(store.due(earlier).len(), 1);
+    store.put(Some(id), &at_start, "Max").unwrap();
+    assert_eq!(store.due(zone().instant(start)).len(), 1);
 }
 
 #[test]

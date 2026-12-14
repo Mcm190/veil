@@ -4,8 +4,8 @@ Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 
 ## Calendar review (CAL-01), 10/12/2026
 
-[PR #160](https://github.com/UCSLabs/veil/pull/160) is merged with `main` (updating Veil's
-UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02`, and `VEIL-04`) and
+[PR #160](https://github.com/UCSLabs/veil/pull/160) is still open and under review; `main` has
+been merged into its branch. It updates Veil's UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02`, and `VEIL-04`, and
 checks the last loaded calendar under its writer lock. On a conflicting save, Veil reloads the
 newer file and asks the user to review before retrying; filesystems that reject OS file locks
 (`Unsupported` or `ENOLCK`) fall back to a directory lock. Hosted meetings keep their original
@@ -13,7 +13,9 @@ time zone, and saved calendars record their zone so received timed meetings and 
 series rebase cleanly when the device time zone changes, between runs or while Veil is open
 (`Store::follow_zone`, called every frame and before an import or edit).
 
-Veil limits its reminder display to five minutes before the meeting and a short grace period.
+Veil limits its reminder display to five minutes before the meeting and a short grace period,
+so the reminder choices are None, At the start and 5 minutes before; a longer saved or
+imported reminder shows, and reads, as 5 minutes before.
 Received meeting alarms can be changed locally and the change survives an import update. The
 Home list counts the reminder in its three items, the Calendar reminder stays compact inside
 the side scroll area, QuickJoin keeps the name field visible while typing, and daily rules

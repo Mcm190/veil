@@ -45,6 +45,10 @@ mod tests;
 #[allow(clippy::unwrap_used)]
 mod review_tests;
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod zone_tests;
+
 const FILE: &str = "calendar.json";
 // This envelope embeds MailCraft's Event serde layout. Bump this version and add a
 // migration when changing the pinned MailCraft revision.
@@ -67,11 +71,14 @@ pub const MAX_MINUTES: i64 = 24 * 60;
 const MAX_IMPORTED_MINUTES: i64 = 14 * MAX_MINUTES;
 /// How long a meeting may be offered as starting after it began, in minutes.
 const LATE: i64 = 10;
-const CAPSULE_LEAD: u32 = 5;
+/// How long before the start a reminder shows, in minutes: the "starting soon" window. Any
+/// longer reminder, such as an imported one, shows this long before.
+pub const CAPSULE_LEAD: u32 = 5;
 /// MailCraft's time scales: the minutes one row of the hours stands for.
 pub const TIME_SCALES: [u8; 4] = [60, 30, 15, 10];
-/// The reminder choices, in minutes before the start.
-pub const REMINDERS: [u32; 6] = [0, 5, 10, 15, 30, 60];
+/// The reminder choices, in minutes before the start. No more than [`CAPSULE_LEAD`], since that
+/// is the earliest a reminder shows.
+pub const REMINDERS: [u32; 2] = [0, CAPSULE_LEAD];
 /// The meeting lengths offered, in minutes.
 pub const LENGTHS: [i64; 7] = [15, 30, 45, 60, 90, 120, 180];
 /// Longest UID matched on import; a longer one is skipped rather than cut, so two meetings
@@ -138,7 +145,8 @@ impl Settings {
         }
         let mut seen = HashSet::new();
         self.work_days.retain(|day| seen.insert(*day));
-        self.default_reminder = self.default_reminder.filter(|m| REMINDERS.contains(m));
+        // A longer choice from an earlier version becomes the longest that shows, not none.
+        self.default_reminder = self.default_reminder.map(|m| m.min(CAPSULE_LEAD));
         self
     }
 }

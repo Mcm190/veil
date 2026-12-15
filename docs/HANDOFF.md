@@ -8,10 +8,11 @@ Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 Veil's UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02` and `VEIL-04` and
 checks the last loaded calendar under its writer lock. On a conflicting save, Veil reloads the
 newer file and asks the user to review before retrying. Filesystems that reject OS file locks
-(`Unsupported` or `ENOLCK`) fall back to a directory lock. Hosted meetings keep their original
-time zone, and saved calendars record their zone so received timed meetings and recurring
-series rebase cleanly when the device time zone changes, between runs or while Veil is open
-(`Store::follow_zone`, called every frame and before an import or edit).
+(`Unsupported` or `ENOLCK`) fall back to a directory lock. Veil stores one-off hosted meetings
+in their original time zone and displays them in local time. Hosted series use the calendar's
+current zone to interpret their stored times. When the device zone changes, Veil rewrites
+received timed meetings, including series, to keep their instants unchanged. This works
+both between runs and while Veil is open (`Store::follow_zone`).
 
 Veil limits its reminder display to five minutes before the meeting and a short grace period,
 so the choices are None, At the start and 5 minutes before. Longer saved and imported
@@ -22,8 +23,10 @@ the side scroll area, QuickJoin keeps the name field visible while typing, and d
 with both `BYDAY` and `COUNT` resolve their final recurrence without replaying from the start.
 
 Changing a meeting's end time restores its reminder. Received alarms change only through
-the local reminder control. Invalid imports leave the calendar's zone alone. If the saved
-zone is unknown, Veil keeps the displayed times and uses the current zone for future changes.
+the local reminder control. Veil switches to the device zone just before applying the
+first accepted meeting. Files rejected during parsing and imports that skip every meeting
+leave the calendar's zone unchanged. If the saved zone is unknown, Veil keeps the displayed
+times and uses the current zone for future changes.
 Received updates still need a matching organizer to avoid accidental overwrites. Saved UIDs
 follow the import limit of 255 characters. Recurrence exceptions are sorted, deduplicated and
 capped at 5,000 per meeting, matching the pinned reader's limit. A fixed format 2 fixture

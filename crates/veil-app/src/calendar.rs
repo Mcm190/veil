@@ -13,9 +13,9 @@
 //!   expire and work once, so the host makes a fresh one when the meeting starts and sends it
 //!   then. An `.ics` file Veil writes says so in its description. A `veil:` link typed or
 //!   imported into notes is replaced with [`INVITE_REMOVED`] before it is kept.
-//! - Hosted meetings keep their original zone and saved calendars record their zone, so timed
-//!   meetings stay at the same instant if this device changes time zones, while Veil is open
-//!   ([`Store::follow_zone`]) or between runs.
+//! - One-off hosted meetings use their original zone. Hosted series use the calendar's
+//!   clock. When the device zone changes, [`Store::follow_zone`] rebases received timed
+//!   meetings from the saved zone to preserve their instants.
 //! - Imported text is hostile: it is capped at [`MAX_ICS`] bytes and [`MAX_IMPORT`] events,
 //!   every text field is trimmed to a fixed length, and the reader never panics.
 //! - The file is capped at [`MAX_FILE`] and [`MAX_EVENTS`]; a save that would pass the cap is

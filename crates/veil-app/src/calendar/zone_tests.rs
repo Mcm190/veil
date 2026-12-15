@@ -255,6 +255,31 @@ fn rejected_imports_leave_the_calendar_in_its_original_zone() {
 }
 
 #[test]
+fn skipped_meetings_do_not_rebase_the_calendar() {
+    let mut store = Store::open_in(None, Zone::UTC);
+    let other = Zone::named("America/New_York").unwrap();
+    let meeting = |uid: &str, host: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nORGANIZER:mailto:{host}@example.org\r\n\
+             DTSTART:20261207T020000Z\r\nDTEND:20261207T023000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    store
+        .import_in(meeting("review", "alice").as_bytes(), Zone::UTC)
+        .unwrap();
+    let original = store.events.clone();
+    for file in [
+        meeting("review", "bob"),
+        meeting(&"x".repeat(MAX_UID + 1), "alice"),
+    ] {
+        let report = store.import_in(file.as_bytes(), other).unwrap();
+        assert_eq!((report.added, report.updated, report.skipped), (0, 0, 1));
+        assert_eq!(store.stored_zone, Zone::UTC.id());
+        assert_eq!(store.events, original);
+    }
+}
+
+#[test]
 fn an_unknown_saved_zone_keeps_wall_times_then_tracks_known_zones() {
     let mut store = Store::open_in(None, Zone::UTC);
     let start = at(2026, 12, 7, 2, 0);

@@ -58,9 +58,7 @@ impl Store {
             ..Imported::default()
         };
         let truncated = file.events.len() > MAX_IMPORT;
-        // Only rebase after parsing succeeds. Existing and incoming meetings must share a clock.
-        self.follow_zone(here);
-        let before = self.snapshot();
+        let mut before = None;
         let mut moved = HashSet::new();
         let mut full = false;
         let mut unmatched_organizer = false;
@@ -83,38 +81,47 @@ impl Store {
             let same = (!uid.is_empty())
                 .then(|| self.events.iter().position(|e| e.uid == uid))
                 .flatten();
-            match same {
-                Some(index) if hosting(&self.events[index]) => report.skipped += 1,
-                Some(index) if !same_organizer(&self.events[index], &incoming) => {
+            if let Some(index) = same {
+                if hosting(&self.events[index]) {
+                    report.skipped += 1;
+                    continue;
+                }
+                if !same_organizer(&self.events[index], &incoming) {
                     unmatched_organizer = true;
                     report.skipped += 1;
+                    continue;
                 }
-                Some(index) => {
-                    let previous = &self.events[index];
-                    let id = previous.id;
-                    if self.received_reminders.contains(&id) {
-                        incoming.reminder_minutes = previous.reminder_minutes;
-                    }
-                    if schedule_changed(previous, &incoming) {
-                        moved.insert(id);
-                    }
-                    self.events[index] = Event { id, ..incoming };
-                    report.updated += 1;
+            } else if self.events.len() >= MAX_EVENTS {
+                full = true;
+                report.skipped += 1;
+                continue;
+            }
+
+            // Only the first accepted meeting needs to bring both schedules onto the same clock.
+            before.get_or_insert_with(|| {
+                self.follow_zone(here);
+                self.snapshot()
+            });
+            if let Some(index) = same {
+                let previous = &self.events[index];
+                let id = previous.id;
+                if self.received_reminders.contains(&id) {
+                    incoming.reminder_minutes = previous.reminder_minutes;
                 }
-                None if self.events.len() >= MAX_EVENTS => {
-                    full = true;
-                    report.skipped += 1;
+                if schedule_changed(previous, &incoming) {
+                    moved.insert(id);
                 }
-                None => {
-                    let id = self.next_id();
-                    let uid = if uid.is_empty() { new_uid() } else { uid };
-                    self.events.push(Event {
-                        id,
-                        uid,
-                        ..incoming
-                    });
-                    report.added += 1;
-                }
+                self.events[index] = Event { id, ..incoming };
+                report.updated += 1;
+            } else {
+                let id = self.next_id();
+                let uid = if uid.is_empty() { new_uid() } else { uid };
+                self.events.push(Event {
+                    id,
+                    uid,
+                    ..incoming
+                });
+                report.added += 1;
             }
         }
         if unmatched_organizer {
@@ -136,7 +143,7 @@ impl Store {
                 "Only the first {MAX_IMPORT} meetings were read. Split the file to import the rest."
             ));
         }
-        if report.added + report.updated > 0 {
+        if let Some(before) = before {
             self.finish_change(before)?;
             // Update dismissals only after the changes are saved.
             for id in moved {

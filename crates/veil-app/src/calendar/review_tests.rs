@@ -403,6 +403,28 @@ fn a_counted_daily_series_reaches_the_current_view_and_respects_exceptions() {
 }
 
 #[test]
+fn counted_daily_weekday_filters_match_mailcraft() {
+    let monday = at(2026, 12, 7, 9, 0).date;
+    let end = monday.add_days(56);
+    for (interval, days) in [(1, "TU,TH"), (7, "TU"), (14, "MO,TU")] {
+        let mut store = Store::open_in(None, Zone::UTC);
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:daily\r\nDTSTART:20261207T090000Z\r\n\
+             DTEND:20261207T100000Z\r\nRRULE:FREQ=DAILY;INTERVAL={interval};BYDAY={days};COUNT=3\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        store.import_in(ics.as_bytes(), Zone::UTC).unwrap();
+        let expected = store.events[0].occurrences_in(monday, end, &|_| 0);
+        let actual: Vec<_> = store
+            .between_in(monday, end, Zone::UTC)
+            .into_iter()
+            .map(|shown| shown.at)
+            .collect();
+        assert_eq!(actual, expected, "INTERVAL={interval}, BYDAY={days}");
+    }
+}
+
+#[test]
 fn an_import_over_the_event_limit_reports_that_it_was_truncated() {
     use std::fmt::Write as _;
     let mut ics = String::from("BEGIN:VCALENDAR\r\n");

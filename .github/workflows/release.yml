@@ -2,9 +2,9 @@
 #
 # A tag `vX.Y.Z` builds every package below, writes SHA256SUMS.txt for all of them, signs that
 # list with Veil's release key (SHA256SUMS.txt.sig), and creates a DRAFT GitHub release.
-# Nothing reaches anyone until Jeremy reads the draft and presses Publish. A manual run
-# (workflow_dispatch) builds the same packages as workflow artifacts only and publishes
-# nothing: use it to check a build before tagging.
+# Nothing reaches anyone until a maintainer reads the draft and presses Publish (GOVERNANCE.md
+# says who may release). A manual run (workflow_dispatch) builds the same packages as workflow
+# artifacts only and publishes nothing: use it to check a build before tagging.
 #
 # | Platform | Files | Script |
 # |---|---|---|
@@ -145,8 +145,8 @@ jobs:
         run: ./packaging/windows/package.ps1 -SkipBuild
       # SignPath Foundation (free code signing for open source): the unsigned MSI and zip go
       # up as a workflow artifact, SignPath signs every program inside them and the MSI
-      # (packaging/windows/signpath-artifact-configuration.xml) after Jeremy approves the
-      # request, and the signed files come back. Skipped until SIGNPATH_API_TOKEN is set.
+      # (packaging/windows/signpath-artifact-configuration.xml) after an approver named in
+      # docs/CODE_SIGNING.md approves the request, and the signed files come back. Skipped until SIGNPATH_API_TOKEN is set.
       - name: Check for SignPath
         id: signpath
         env:

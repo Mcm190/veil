@@ -11,8 +11,8 @@ license.workspace = true
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 tokio = { version = "1.40", features = ["rt", "time", "macros", "net"] }
 # UPnP's description and control requests: plain HTTP on the local network only. Same
-# version as veil-app; no redirects, no proxy (see src/upnp/mod.rs).
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# version as veil-app; no redirects, no proxy, no TLS (see src/upnp/mod.rs).
+ureq = { version = "3.6.0", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "time", "net"] }

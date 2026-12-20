@@ -21,6 +21,13 @@ use windows::core::{HRESULT, w};
 
 use crate::MediaError;
 
+/// What the dialog returns when the person cancels: `ERROR_CANCELLED` as an HRESULT, like
+/// `HRESULT_FROM_WIN32` (windows 0.101 dropped `HRESULT::from_win32`).
+fn cancelled() -> HRESULT {
+    const FACILITY_WIN32: u32 = 7;
+    HRESULT::from_components(1, FACILITY_WIN32, ERROR_CANCELLED.0)
+}
+
 /// Shows the dialog for one file of `pattern` (such as `*.cube`), labelled `kind`.
 /// `Ok(None)` when the person cancels.
 pub fn pick_file(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, MediaError> {
@@ -64,7 +71,7 @@ fn show(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, Media
     // SAFETY: a modal dialog with no owner window; it runs its own message loop on this thread.
     match unsafe { dialog.Show(None) } {
         Ok(()) => {}
-        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+        Err(e) if e.code() == cancelled() => return Ok(None),
         Err(e) => return Err(failed(e)),
     }
     // SAFETY: Show succeeded, so the dialog holds one chosen item.
@@ -80,4 +87,12 @@ fn show(title: &str, kind: &str, pattern: &str) -> Result<Option<PathBuf>, Media
     };
     path.map(|p| Some(PathBuf::from(p)))
         .map_err(|_| MediaError::Malformed("file path"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn cancelled_is_hresult_from_win32() {
+        assert_eq!(super::cancelled().0 as u32, 0x8007_04C7);
+    }
 }

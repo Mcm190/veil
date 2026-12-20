@@ -2,8 +2,7 @@
 name = "veil-app"
 version.workspace = true
 edition.workspace = true
-# Follows veil-call, which needs Rust 1.91 for openmls.
-rust-version = "1.91"
+rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
@@ -26,8 +25,9 @@ veil-security = { path = "../veil-security" }
 veil-topology = { path = "../veil-topology" }
 zeroize = "1.8.1"
 # The update check and download (src/update/): HTTPS to GitHub. rustls with ring, both
-# already used by QUIC; no gzip, no cookies.
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# already used by QUIC; no gzip, no cookies. `rustls-no-provider`, because ureq's `rustls`
+# feature brings in aws-lc-rs from 3.6; the agent is given veil-net's provider instead.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 # Checking an update before it is installed (src/update/verify.rs): the release key's
 # Ed25519 signature over SHA256SUMS.txt, then each file's SHA-256. Same versions as
 # veil-security.
@@ -37,13 +37,13 @@ serde = { version = "1.0.210", features = ["derive"] }
 serde_json = "1.0.154"
 # No default features: egui's bundled fonts carry licences outside the allow list
 # (tools/licences.py), so the app loads the operating system's own fonts at start-up.
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "clipboard",
     "wgpu",
 ] }
 # Colour emoji in chat: draws the system emoji font's COLR (Windows), sbix (macOS) or CBDT
 # (Linux) glyphs. The same epaint eframe uses; this only turns the feature on.
-epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
+epaint = { version = "0.38", default-features = false, features = ["color_fonts"] }
 qrcodegen = "1.8.0"
 # Sealing the device key file on macOS and Linux (src/keystore/seal_os.rs), with a wrapping
 # key held by the OS keychain. Same versions as veil-security; tested on every platform.
@@ -67,10 +67,10 @@ apple-native-keyring-store = { version = "1.0.3", default-features = false, feat
 ] }
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "wayland", "x11"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
+eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [build-dependencies]

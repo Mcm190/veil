@@ -80,7 +80,7 @@ pub fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     let prefix = stage_prefix(name.as_ref());
-    clean_stale_stages(dir, name, &prefix);
+    clean_stale_stages(dir, |entry| matches_stage_name(name, &prefix, entry));
     publish(&path, bytes, &prefix, true)
 }
 
@@ -89,7 +89,19 @@ pub fn write_path(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String
     let name = path
         .file_name()
         .ok_or_else(|| String::from("No file name was selected."))?;
-    publish(path, bytes, &stage_prefix(name), replace)
+    let prefix = stage_prefix(name);
+    publish(path, bytes, &prefix, replace)?;
+    // Export folders belong to the user. Reap only Veil's hashed staging names for this
+    // destination, never legacy names that could also be ordinary user files.
+    if let Some(dir) = path.parent() {
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        clean_stale_stages(dir, |entry| matches_hashed_stage(&prefix, entry));
+    }
+    Ok(())
 }
 
 fn publish(path: &Path, bytes: &[u8], prefix: &str, replace: bool) -> Result<(), String> {
@@ -151,13 +163,10 @@ fn stage_prefix(name: &std::ffi::OsStr) -> String {
     format!(".veil-stage-{:032x}-", u128::from_be_bytes(key))
 }
 
-fn clean_stale_stages(dir: &Path, name: &str, prefix: &str) {
+fn clean_stale_stages(dir: &Path, matches_stage: impl Fn(&str) -> bool) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|entry| matches_stage_name(name, prefix, entry))
+            if entry.file_name().to_str().is_some_and(&matches_stage)
                 && entry.file_type().is_ok_and(|kind| kind.is_file())
                 && entry
                     .metadata()
@@ -170,6 +179,14 @@ fn clean_stale_stages(dir: &Path, name: &str, prefix: &str) {
     }
 }
 
+fn matches_hashed_stage(prefix: &str, name: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|tail| tail.strip_suffix(".new"))
+        .is_some_and(|nonce| {
+            matches!(nonce.len(), 32 | 40) && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+}
+
 #[cfg(test)]
 pub(crate) fn is_stage_name(destination: &str, name: &str) -> bool {
     matches_stage_name(destination, &stage_prefix(destination.as_ref()), name)
@@ -179,8 +196,8 @@ fn matches_stage_name(destination: &str, prefix: &str, name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".new") else {
         return false;
     };
-    if let Some(nonce) = stem.strip_prefix(prefix) {
-        return matches!(nonce.len(), 32 | 40) && nonce.bytes().all(|b| b.is_ascii_hexdigit());
+    if matches_hashed_stage(prefix, name) {
+        return true;
     }
     // Older builds used the destination name alone, or added a PID and optional attempt.
     if stem == destination {
@@ -259,6 +276,33 @@ mod tests {
             "only the destination and existing sibling remain"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_reaps_old_hashed_stages_only_after_publication() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let destination = dir.join("Meeting.ics");
+        let prefix = stage_prefix("Meeting.ics".as_ref());
+        let nonce = "0123456789abcdef0123456789abcdef";
+        let old = dir.join(format!("{prefix}{nonce}.new"));
+        let other = dir.join(format!("{}{nonce}.new", stage_prefix("Other.ics".as_ref())));
+        let legacy = dir.join("Meeting.ics.42.new");
+        let fresh = dir.join(format!("{prefix}{nonce}01234567.new"));
+        for path in [&old, &other, &legacy, &fresh, &destination] {
+            fs::write(path, b"existing").unwrap();
+        }
+        for path in [&old, &other, &legacy] {
+            age_stage(path);
+        }
+
+        assert!(write_path(&destination, b"export", false).is_err());
+        assert!(old.exists());
+        write_path(&destination, b"export", true).unwrap();
+        assert!(!old.exists());
+        for path in [&other, &legacy, &fresh] {
+            assert_eq!(fs::read(path).unwrap(), b"existing");
+        }
     }
 
     #[test]

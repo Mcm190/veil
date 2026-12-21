@@ -2,7 +2,98 @@
 //! directory where the filesystem has none), and setting an unreadable file aside.
 
 use super::*;
+mod fallback;
 use crate::calendar::valid_uid;
+use fallback::DirectoryLock;
+pub(super) use fallback::lock_directory;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+type Revision = Option<[u8; 32]>;
+type DiskRead = Result<Option<Vec<u8>>, LoadError>;
+
+#[derive(Default)]
+pub(in crate::calendar) struct DiskRefresh {
+    next: Option<Instant>,
+    worker: Option<(Revision, JoinHandle<DiskRead>)>,
+}
+
+impl Store {
+    pub fn poll_disk(&mut self) -> Option<Duration> {
+        const INTERVAL: Duration = Duration::from_secs(5);
+        const WORKER_POLL: Duration = Duration::from_millis(250);
+        let dir = self.dir.as_ref()?;
+        if self.blocked.is_some() {
+            return None;
+        }
+        if let Some((revision, worker)) = self.refresh.worker.take() {
+            if !worker.is_finished() {
+                self.refresh.worker = Some((revision, worker));
+                return Some(WORKER_POLL);
+            }
+            // Discard the result if this instance saved while the read was in flight.
+            if let Ok(Ok(bytes)) = worker.join()
+                && revision == self.revision
+            {
+                self.reload_snapshot(bytes.as_deref(), zone());
+            }
+            self.refresh.next = Some(Instant::now() + INTERVAL);
+            return Some(INTERVAL);
+        }
+        let now = Instant::now();
+        if let Some(next) = self.refresh.next
+            && next > now
+        {
+            return Some(next - now);
+        }
+        let dir = dir.clone();
+        match thread::Builder::new()
+            .name("calendar-refresh".into())
+            .spawn(move || read_bytes(&dir))
+        {
+            Ok(worker) => {
+                self.refresh.worker = Some((self.revision, worker));
+                Some(WORKER_POLL)
+            }
+            Err(_) => {
+                self.refresh.next = Some(now + INTERVAL);
+                Some(INTERVAL)
+            }
+        }
+    }
+
+    /// Read-only refresh. A bad or transiently unreadable snapshot leaves the last good
+    /// calendar on screen, and the writer still checks the revision under its lock.
+    pub(super) fn reload_snapshot(&mut self, bytes: Option<&[u8]>, here: Zone) {
+        let revision = bytes.map(hash);
+        if revision == self.revision {
+            return;
+        }
+        let file = match decode_calendar(bytes) {
+            Ok(CalendarLoad::Missing) => CalendarFile::default(),
+            Ok(CalendarLoad::File(file)) if file.events.len() <= MAX_EVENTS => file,
+            _ => return,
+        };
+        let previous = std::mem::take(&mut self.events);
+        let retained = std::mem::take(&mut self.dismissed);
+        self.load_snapshot_in(file, revision, here);
+        if !retained.is_empty() {
+            let previous: HashMap<_, _> = previous.iter().map(|event| (event.id, event)).collect();
+            let current: HashMap<_, _> =
+                self.events.iter().map(|event| (event.id, event)).collect();
+            self.dismissed = retained
+                .into_iter()
+                .filter(|(id, _)| {
+                    previous
+                        .get(id)
+                        .zip(current.get(id))
+                        .is_some_and(|(old, new)| old.uid == new.uid && !schedule_changed(old, new))
+                })
+                .collect();
+        }
+        self.problem = None;
+    }
+}
 
 pub(super) enum CalendarLoad {
     Missing,
@@ -55,15 +146,7 @@ pub(super) fn decode_calendar(bytes: Option<&[u8]>) -> Result<CalendarLoad, Load
 
 pub(super) enum CalendarLock {
     Native { _file: File },
-    Directory(PathBuf),
-}
-
-impl Drop for CalendarLock {
-    fn drop(&mut self) {
-        if let Self::Directory(path) = self {
-            let _ = fs::remove_dir(path);
-        }
-    }
+    Directory { _lock: DirectoryLock },
 }
 
 /// The lock file is separate from the live file, whose inode changes on every save.
@@ -80,7 +163,9 @@ pub(super) fn lock_calendar(dir: &Path) -> io::Result<CalendarLock> {
             ErrorKind::WouldBlock,
             "Another Veil instance is using the calendar. Try again shortly.",
         )),
-        Err(TryLockError::Error(why)) if is_lock_unsupported(&why) => lock_directory(dir),
+        Err(TryLockError::Error(why)) if is_lock_unsupported(&why) => {
+            lock_directory(dir).map(|lock| CalendarLock::Directory { _lock: lock })
+        }
         Err(TryLockError::Error(why)) => Err(why),
     }
 }
@@ -115,18 +200,6 @@ pub(super) fn is_lock_unsupported(why: &io::Error) -> bool {
         return true;
     }
     false
-}
-
-pub(super) fn lock_directory(dir: &Path) -> io::Result<CalendarLock> {
-    let path = dir.join("calendar.writing");
-    match fs::create_dir(&path) {
-        Ok(()) => Ok(CalendarLock::Directory(path)),
-        Err(why) if why.kind() == ErrorKind::AlreadyExists => Err(io::Error::new(
-            ErrorKind::WouldBlock,
-            "Another Veil instance is using the calendar. If all copies of Veil have closed, remove the empty calendar.writing directory in Veil's folder and try again.",
-        )),
-        Err(why) => Err(why),
-    }
 }
 
 /// Preserves the unreadable calendar under the first free backup name.

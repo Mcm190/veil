@@ -7,8 +7,10 @@ Where Veil stands, for the next session. Read `docs/ARCHITECTURE.md` first.
 [PR #160](https://github.com/UCSLabs/veil/pull/160) is open against `main`. The branch updates
 Veil's UI profile in `docs/design/profiles/veil.md` for `Screens`, `PRI-02` and `VEIL-04` and
 checks the last loaded calendar under its writer lock. On a conflicting save, Veil reloads the
-newer file and asks the user to review before retrying. Filesystems that reject OS file locks
-(`Unsupported` or `ENOLCK`) fall back to a directory lock. Veil stores one-off hosted meetings
+newer file and asks the user to review before retrying. An open desktop calendar also checks
+for published changes every five seconds while no calendar dialog or scheduled pre-join is
+open. Filesystems that reject OS file locks (`Unsupported` or `ENOLCK`) fall back to a directory
+lock. Veil can reclaim a crashed local writer when its OS lock marker is available. Veil stores one-off hosted meetings
 in their original time zone and displays them in local time. Hosted series use the calendar's
 current zone to interpret their stored times. When the device zone changes, Veil rewrites
 received timed meetings, including series, to keep their instants unchanged. This works
@@ -21,6 +23,8 @@ Received meeting alarms can be changed locally and the change survives an import
 Home list counts the reminder in its three items, the Calendar reminder stays compact inside
 the side scroll area, QuickJoin keeps the name field visible while typing, and daily rules
 with both `BYDAY` and `COUNT` resolve their final recurrence without replaying from the start.
+Veil also caches the end of counted monthly and yearly fifth-weekday rules across view ranges.
+An export removes old Veil staging files for that destination after a successful save.
 
 Changing a meeting's end time restores its reminder. Received alarms change only through
 the local reminder control. Veil switches to the device zone just before applying the
@@ -36,7 +40,8 @@ On Linux the 14 December follow-up passed 529 `veil-app` tests with `dev-ui` ena
 (11 ignored), app Clippy with warnings denied, rustfmt on the changed files,
 `tools/licences.py --check` and the `cargo deny` bans and sources checks.
 CAL-01 still needs native Windows and macOS verification, a scheduled call between two
-devices, and the maintainers' decision on the MailCraft git source and default build cost.
+devices. Martin approved the MailCraft git dependency in the default build and the VEIL-04
+change in the PR.
 
 ## Current work, 25/11/2026
 

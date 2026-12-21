@@ -2,13 +2,20 @@
 
 use super::*;
 
+mod counted;
+
 impl Store {
     /// Every occurrence from `from` to `to` (inclusive), in start order.
     pub fn between(&self, from: Date, to: Date) -> Vec<Shown<'_>> {
         self.between_in(from, to, zone())
     }
 
-    pub(in crate::calendar) fn between_in(&self, from: Date, to: Date, here: Zone) -> Vec<Shown<'_>> {
+    pub(in crate::calendar) fn between_in(
+        &self,
+        from: Date,
+        to: Date,
+        here: Zone,
+    ) -> Vec<Shown<'_>> {
         let mut shown: Vec<_> = self.occurrences(from, to, here).collect();
         shown.sort_by_key(|s| (s.at.start, s.at.end, s.event.id));
         shown
@@ -60,7 +67,7 @@ impl Store {
         here: Zone,
     ) -> impl Iterator<Item = Shown<'_>> {
         let range = (from, to, here);
-        let mut entries = self.occurrence_cache.0.borrow_mut();
+        let mut entries = self.occurrence_cache.ranges.borrow_mut();
         let cached = entries
             .iter()
             .position(|(key, _)| *key == range)
@@ -102,23 +109,38 @@ impl Store {
                 continue;
             }
             let mut adjusted;
-            let event = match event.recurrence.as_ref() {
-                Some(rule)
-                    if rule.freq == Freq::Daily
-                        && !rule.by_day.is_empty()
-                        && rule.count.is_some() =>
-                {
-                    let first = event.zone().map_or(event.start.date, |original| {
-                        original.wall(event.instants(&offset_at).0).date
-                    });
-                    let Some(rule) = counted_daily_rule(rule, first) else {
-                        continue;
-                    };
-                    adjusted = event.clone();
-                    adjusted.recurrence = Some(rule);
-                    &adjusted
-                }
-                _ => event,
+            let event = if let Some(rule) = event.recurrence.as_ref().filter(|rule| {
+                rule.count.is_some()
+                    && match rule.freq {
+                        Freq::Daily => !rule.by_day.is_empty(),
+                        Freq::Monthly | Freq::Yearly => rule.nth == Some(5),
+                        Freq::Weekly => false,
+                    }
+            }) {
+                let first = event.zone().map_or(event.start.date, |original| {
+                    original.wall(event.instants(&offset_at).0).date
+                });
+                let bounded = if rule.freq == Freq::Daily {
+                    counted_daily_rule(rule, first)
+                } else {
+                    let mut ends = self.occurrence_cache.count_ends.borrow_mut();
+                    let end = *ends
+                        .entry((index, first))
+                        .or_insert_with(|| counted::fifth_weekday_end(rule, first));
+                    end.map(|end| Recurrence {
+                        count: None,
+                        until: Some(end),
+                        ..rule.clone()
+                    })
+                };
+                let Some(bounded) = bounded else {
+                    continue;
+                };
+                adjusted = event.clone();
+                adjusted.recurrence = Some(bounded);
+                &adjusted
+            } else {
+                event
             };
             expanded.extend(event.occurrences_in(from, to, &offset_at).into_iter().map(
                 |mut at| {

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 mod disk;
 mod occurrences;
 
+pub(super) use disk::DiskRefresh;
 use disk::*;
 
 #[derive(Default)]
@@ -32,7 +33,10 @@ type Range = (Date, Date, Zone);
 type CachedOccurrences = Vec<(usize, Occurrence)>;
 
 #[derive(Default)]
-pub(super) struct OccurrenceCache(RefCell<VecDeque<(Range, CachedOccurrences)>>);
+pub(super) struct OccurrenceCache {
+    ranges: RefCell<VecDeque<(Range, CachedOccurrences)>>,
+    count_ends: RefCell<HashMap<(usize, Date), Option<Date>>>,
+}
 
 enum SaveError {
     Failed(String),
@@ -55,6 +59,7 @@ impl Store {
         let mut store = Self {
             blocked: None,
             revision: None,
+            refresh: Default::default(),
             dir,
             stored_zone: if here.is_local() {
                 String::new()
@@ -274,7 +279,8 @@ impl Store {
     pub(super) fn invalidate_caches(&mut self) {
         self.due_cache = None;
         self.meeting_days_cache.range = None;
-        self.occurrence_cache.0.get_mut().clear();
+        self.occurrence_cache.ranges.get_mut().clear();
+        self.occurrence_cache.count_ends.get_mut().clear();
     }
 
     pub fn set_settings(&mut self, settings: Settings) -> Result<(), String> {

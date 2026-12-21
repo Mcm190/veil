@@ -256,6 +256,19 @@ pub fn follow_zone(app: &mut VeilApp) {
 }
 
 pub fn poll_files(app: &mut VeilApp, ctx: &egui::Context) {
+    let view = &app.calendar_view;
+    // A draft or invite can refer to an older snapshot. Let the existing save check handle
+    // conflicts in open dialogs, then resume read-only refresh when the dialog closes.
+    if !cfg!(target_os = "android")
+        && view.editor.is_none()
+        && view.settings.is_none()
+        && view.open.is_none()
+        && view.quick_join.is_none()
+        && view.pending_call.is_none()
+        && let Some(after) = app.calendar.poll_disk()
+    {
+        ctx.request_repaint_after(after);
+    }
     files::poll_import(app, ctx);
     files::poll_export(&mut app.calendar_view, ctx);
 }

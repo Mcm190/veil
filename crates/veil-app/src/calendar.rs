@@ -198,6 +198,7 @@ pub struct Store {
     /// Set when saving could overwrite calendar data we did not load or preserve.
     blocked: Option<String>,
     revision: Option<[u8; 32]>,
+    refresh: store::DiskRefresh,
     dir: Option<PathBuf>,
     /// The zone name that non-hosted timed events in `events` are currently written in.
     stored_zone: String,

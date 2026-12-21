@@ -129,6 +129,46 @@ fn concurrent_stores_reload_before_retrying_instead_of_overwriting_meetings() {
 }
 
 #[test]
+fn an_open_calendar_refreshes_other_writers_and_keeps_local_dismissals() {
+    use super::super::tests::{at, draft};
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = Store::open(Some(dir.path().into()));
+    let start = at(2026, 12, 7, 9, 0);
+    let same = draft("First", start);
+    let first = writer.put(None, &same, "Max").unwrap();
+    let mut reader = Store::open(Some(dir.path().into()));
+    reader.dismiss(first, start.date);
+    let now = zone().instant(start);
+    assert!(reader.due(now).is_empty());
+
+    let second = writer.put(None, &draft("Second", start), "Max").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while reader.get(second).is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "disk refresh did not finish"
+        );
+        reader.poll_disk();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        reader.due(now).iter().map(|due| due.id).collect::<Vec<_>>(),
+        [second]
+    );
+
+    let later = at(2026, 12, 7, 11, 0);
+    writer
+        .put(Some(first), &draft("First", later), "Max")
+        .unwrap();
+    let current = fs::read(dir.path().join(FILE)).unwrap();
+    reader.reload_snapshot(Some(&current), zone());
+    assert_eq!(reader.due(zone().instant(later))[0].id, first);
+
+    reader.reload_snapshot(Some(b"broken"), zone());
+    assert_eq!(reader.len(), 2);
+}
+
+#[test]
 fn the_directory_lock_excludes_other_writers_and_releases_after_save() {
     let dir = tempfile::tempdir().unwrap();
     let first = lock_directory(dir.path()).unwrap();

@@ -30,7 +30,7 @@ jni = "0.22.4"
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Data_Xml_Dom",
     "Foundation",
     "Graphics",
@@ -64,7 +64,7 @@ windows = { version = "0.62", features = [
 ] }
 # The `implement` macro for the process loopback completion handler (src/ffi/windows/loopback.rs)
 # names this crate. Already in the tree through `windows`.
-windows-core = "0.62"
+windows-core = "0.101"
 
 # Linux and macOS: microphone and speakers through cpal (ALSA, Core Audio), and H.264 through
 # OpenH264 built from source (see src/ffi/openh264.rs about patents).

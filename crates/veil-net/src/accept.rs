@@ -123,6 +123,9 @@ async fn run(endpoint: quinn::Endpoint, ready: mpsc::Sender<Link>) {
             continue;
         };
         let ready = ready.clone();
+        // Taken before the handshake: afterwards the connection reports wherever the peer's
+        // latest packet came from (`Link::handshake_addr`).
+        let from = incoming.remote_address();
         tokio::spawn(async move {
             let Ok(connecting) = incoming.accept() else {
                 return;
@@ -132,7 +135,7 @@ async fn run(endpoint: quinn::Endpoint, ready: mpsc::Sender<Link>) {
             let Ok(Ok(conn)) = conn else {
                 return;
             };
-            let Ok(link) = Link::new(conn.clone()) else {
+            let Ok(link) = Link::new(conn.clone(), from) else {
                 return;
             };
             // The slot lives exactly as long as the connection.

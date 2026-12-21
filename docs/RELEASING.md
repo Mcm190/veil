@@ -25,8 +25,9 @@ checks the actual release candidate; logic changes still need relevant regressio
 ## Tag and build
 
 Create `vX.Y.Z` at the merged release commit and push that tag. The workflow refuses a tag
-that differs from the Cargo version. The `release` environment may require approval or
-configured signing credentials; inspect the run rather than changing those protections.
+that differs from the Cargo version. The `release` environment holds the signing credentials
+and accepts version tags only. It has no required reviewers, so the tag needs no separate
+approval; inspect the run rather than changing those protections.
 
 The build uses a clean toolchain, with no release build cache. macOS builds both Apple
 Silicon and Intel. A runner-capacity failure can be retried on the same tag. A source or
@@ -83,11 +84,12 @@ packages. Never describe them as OS-signed just because the checksum signature i
 
 ## Publish and check
 
-Publishing needs the maintainer's authorization; a request to cut and publish a release
-provides it. Replace generated notes with clear changes, upgrade requirements and known
-limits. Publish the verified draft as a normal release and mark it latest.
+Any maintainer may publish ([GOVERNANCE.md](../GOVERNANCE.md#how-decisions-are-made)); a
+maintainer's request to cut and publish a release is that authorization. Replace generated
+notes with clear changes, upgrade requirements and known limits. Publish the verified draft
+as a normal release and mark it latest.
 
-Read back `draft=false`, `prerelease=false`, the tag and all ten assets. Confirm the
+Read back `draft=false`, `prerelease=false`, the tag and all eleven assets. Confirm the
 `releases/latest` endpoint returns this tag, because that is what the app queries. An older
 installed copy should then offer the update; installation remains a separate user action.
 

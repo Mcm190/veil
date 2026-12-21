@@ -16,7 +16,7 @@
 [![Release](https://img.shields.io/github/v/release/UCSLabs/veil?include_prereleases&sort=semver)](https://github.com/UCSLabs/veil/releases)
 [![Licence](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey)
-[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org)
+[![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-orange?logo=rust)](https://www.rust-lang.org)
 
 <img src="docs/images/call.png" alt="A Veil call with five people" width="820">
 

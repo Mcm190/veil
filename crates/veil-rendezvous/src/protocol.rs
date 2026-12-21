@@ -66,6 +66,10 @@ pub enum ClientMsg {
     },
     /// Asks for the sealed invite stored under `id`. Needs no room.
     GetInvite { id: [u8; 32] },
+    /// A member of the room `room_tag` hosted by `host` proves where it is now: the server
+    /// introduces it at the address this link's handshake came from (`proof.rs`), and answers
+    /// [`ServerMsg::Registered`] with it. Send it on a link of its own, as for `CheckReach`.
+    ProveEndpoint { room_tag: [u8; 32], host: PublicId },
 }
 
 /// What a member asks of another.

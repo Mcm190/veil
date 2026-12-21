@@ -2,8 +2,7 @@
 name = "veil-probe"
 version.workspace = true
 edition.workspace = true
-# Follows veil-call, which needs Rust 1.91 for openmls.
-rust-version = "1.91"
+rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 

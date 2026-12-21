@@ -2,9 +2,9 @@
 #
 # A tag `vX.Y.Z` builds every package below, writes SHA256SUMS.txt for all of them, signs that
 # list with Veil's release key (SHA256SUMS.txt.sig), and creates a DRAFT GitHub release.
-# Nothing reaches anyone until Jeremy reads the draft and presses Publish. A manual run
-# (workflow_dispatch) builds the same packages as workflow artifacts only and publishes
-# nothing: use it to check a build before tagging.
+# Nothing reaches anyone until a maintainer reads the draft and presses Publish (GOVERNANCE.md
+# says who may release). A manual run (workflow_dispatch) builds the same packages as workflow
+# artifacts only and publishes nothing: use it to check a build before tagging.
 #
 # | Platform | Files | Script |
 # |---|---|---|
@@ -104,7 +104,7 @@ jobs:
         with:
           persist-credentials: false
       # The same toolchain as ci.yml and local builds.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Install WiX
@@ -145,8 +145,8 @@ jobs:
         run: ./packaging/windows/package.ps1 -SkipBuild
       # SignPath Foundation (free code signing for open source): the unsigned MSI and zip go
       # up as a workflow artifact, SignPath signs every program inside them and the MSI
-      # (packaging/windows/signpath-artifact-configuration.xml) after Jeremy approves the
-      # request, and the signed files come back. Skipped until SIGNPATH_API_TOKEN is set.
+      # (packaging/windows/signpath-artifact-configuration.xml) after an approver named in
+      # docs/CODE_SIGNING.md approves the request, and the signed files come back. Skipped until SIGNPATH_API_TOKEN is set.
       - name: Check for SignPath
         id: signpath
         env:
@@ -203,7 +203,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: aarch64-apple-darwin, x86_64-apple-darwin
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       # Headers for eframe's X11 and Wayland back ends, ALSA for cpal, libclang for the v4l
@@ -316,7 +316,7 @@ jobs:
         if: steps.key.outputs.signed == 'true'
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         if: steps.key.outputs.signed == 'true'
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}

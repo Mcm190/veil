@@ -18,6 +18,11 @@ ignore = [
 
 [bans]
 multiple-versions = "warn"
+# Crypto in C stays out until PQ-01 decides on a post-quantum provider (crates/veil-net/src/tls.rs).
+deny = [
+    { crate = "aws-lc-rs", reason = "C crypto; Veil uses ring until PQ-01 picks a provider" },
+    { crate = "aws-lc-sys", reason = "C crypto; Veil uses ring until PQ-01 picks a provider" },
+]
 
 [sources]
 unknown-registry = "deny"

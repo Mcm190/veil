@@ -2,6 +2,19 @@
 
 All notable changes to Veil. Dates are dd/mm/yyyy.
 
+## Unreleased
+
+### Fixed
+
+- **A member whose address changed is still reached directly.** A helper kept telling others
+  to dial the address a member registered from, even after the member moved network or its
+  router gave it a new port, so those pairs fell back to the relay. Before an introduction,
+  Veil now proves its current address to the helper again, on a short second connection,
+  when its last proof is more than a minute old. The helper gives out only an address proven
+  by a handshake, never one a connection merely moved to. Older helpers and older copies of
+  Veil keep working and use the registered address, as before. Not yet tried on a real
+  network change.
+
 ## 0.1.20, 08/12/2026
 
 ### Added

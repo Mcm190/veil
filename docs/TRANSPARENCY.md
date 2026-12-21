@@ -162,9 +162,12 @@ introduction or a relay session goes to the member first, and the member's app a
 if its current routes expect the one asking (the host agrees to anyone holding the invite).
 A relay-only member never agrees to an introduction. A member dials back only for an
 introduction it has just agreed to, at most once every 10 seconds for each peer and 16 times
-every 10 seconds in all. An honest rendezvous introduces only the endpoint it observes on
-the peer's authenticated connection. Extra interface hints are ignored until independently
-verified. A punch uses the address the helper reflects for the peer, because that is the only
+every 10 seconds in all. An honest rendezvous introduces a member only at an address that member
+proved with a handshake: the one it registered from, or a later one it proved on a short second
+connection from the same socket. Before an introduction, the app proves its address again if
+its last proof is more than a minute old, so a member whose address changed is still reached
+directly. The helper learns nothing new from this: it already sees that address. Extra
+interface hints, and an address a connection merely moved to, are ignored until proven. A punch uses the address the helper reflects for the peer, because that is the only
 way two people behind routers can reach each other the first time. A dishonest helper can
 misreport that address and so choose where a few handshake packets go. A member punches only
 to peers in the call, but a host dials back to any knocker the helper introduces, since it

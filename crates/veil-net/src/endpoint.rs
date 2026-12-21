@@ -366,7 +366,10 @@ impl Node {
         while let Some(result) = attempts.join_next().await {
             match result {
                 // Dropping `attempts` aborts the rest.
-                Ok(Ok(conn)) => return Link::new(conn),
+                Ok(Ok(conn)) => {
+                    let dialled = conn.remote_address();
+                    return Link::new(conn, dialled);
+                }
                 Ok(Err(e)) => last_error = e,
                 Err(e) => last_error = e.to_string(),
             }
@@ -423,16 +426,31 @@ impl Node {
 pub struct Link {
     conn: quinn::Connection,
     peer: PublicId,
+    handshake: SocketAddr,
+}
+
+/// An IPv4 peer on a dual-stack socket as plain IPv4, not an IPv4-mapped IPv6 address.
+fn plain(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V6(v6) if v6.ip().to_ipv4_mapped().is_none() => addr,
+        _ => SocketAddr::new(addr.ip().to_canonical(), addr.port()),
+    }
 }
 
 impl Link {
-    pub(crate) fn new(conn: quinn::Connection) -> Result<Self, NetError> {
+    /// `handshake` is the address the handshake ran with: the first packet's source for an
+    /// accepted link, the dialled address for an outgoing one.
+    pub(crate) fn new(conn: quinn::Connection, handshake: SocketAddr) -> Result<Self, NetError> {
         let peer = conn
             .peer_identity()
             .and_then(|any| any.downcast::<Vec<CertificateDer<'static>>>().ok())
             .and_then(|certs| certs.first().and_then(|c| tls::parse_spki(c)))
             .ok_or(NetError::Identity)?;
-        Ok(Self { conn, peer })
+        Ok(Self {
+            conn,
+            peer,
+            handshake: plain(handshake),
+        })
     }
 
     /// The peer's device key, proven in the handshake.
@@ -442,12 +460,19 @@ impl Link {
 
     /// The peer's address. An IPv4 peer on a dual-stack socket shows as plain IPv4, not as
     /// an IPv4-mapped IPv6 address.
+    ///
+    /// Not proof that the peer is there. QUIC moves an accepted link to a new address as soon
+    /// as one authenticated packet arrives from it, before it checks the return path, so a
+    /// peer can forge this for a moment. Use [`Self::handshake_addr`] for a proven address.
     pub fn remote_addr(&self) -> SocketAddr {
-        let addr = self.conn.remote_address();
-        match addr {
-            SocketAddr::V6(v6) if v6.ip().to_ipv4_mapped().is_none() => addr,
-            _ => SocketAddr::new(addr.ip().to_canonical(), addr.port()),
-        }
+        plain(self.conn.remote_address())
+    }
+
+    /// The address the peer completed the handshake from, in the same form as
+    /// [`Self::remote_addr`]. The peer could not finish the handshake without receiving this
+    /// node's replies there, so it is proven, and it never changes for the life of the link.
+    pub fn handshake_addr(&self) -> SocketAddr {
+        self.handshake
     }
 
     /// Whether the authenticated remote endpoint deliberately closed with this reason.
@@ -621,3 +646,7 @@ impl FramedRecv {
         control::read(&mut self.0).await
     }
 }
+
+#[cfg(test)]
+#[path = "endpoint_tests.rs"]
+mod tests;

@@ -25,10 +25,14 @@ programs in it and in `veil-<version>-windows-x64-portable.zip` (`veil-app.exe`,
 
 | Role | Members |
 |---|---|
-| Committers and reviewers | [Jeremy8776](https://github.com/Jeremy8776) |
-| Approvers | [Jeremy8776](https://github.com/Jeremy8776) |
+| Committers | [Jeremy8776](https://github.com/Jeremy8776), [benandez](https://github.com/benandez), [James-Chapman](https://github.com/James-Chapman) |
+| Reviewers | [Jeremy8776](https://github.com/Jeremy8776), [benandez](https://github.com/benandez) |
+| Approvers | [Jeremy8776](https://github.com/Jeremy8776), [benandez](https://github.com/benandez) |
 
-Every member uses multi-factor authentication on GitHub and Azure.
+Committers are the maintainers with write access ([GOVERNANCE.md](../GOVERNANCE.md#roles)).
+Reviewers are the [CODEOWNERS](../.github/CODEOWNERS) for the build, release and packaging
+paths. Every member uses multi-factor authentication on GitHub, and on Azure where they have
+access to it.
 
 ## Privacy
 

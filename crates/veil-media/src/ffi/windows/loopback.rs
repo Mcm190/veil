@@ -36,7 +36,7 @@ use windows::Win32::System::Com::StructuredStorage::{
 use windows::Win32::System::Com::{BLOB, IAgileObject};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{HRESULT, IUnknown, Interface, Ref, implement};
+use windows::core::{AgileReference, HRESULT, IUnknown, Interface, Ref, implement};
 
 use super::Runtime;
 use super::audio::float_format;
@@ -58,9 +58,10 @@ impl Drop for Event {
     }
 }
 
-/// Passes the activation result to the thread that asked.
+/// Passes the activation result to the thread that asked, as an agile reference: the handler
+/// runs on a Windows thread, and a COM interface may only cross threads that way.
 #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
-struct Activated(Sender<Result<IAudioClient, MediaError>>);
+struct Activated(Sender<Result<AgileReference<IAudioClient>, MediaError>>);
 
 /// A marker: the handler may be called on any thread, which activation requires.
 impl windows::Win32::System::Com::IAgileObject_Impl for Activated_Impl {}
@@ -78,7 +79,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
                 // SAFETY: both are valid out values for the duration of the call.
                 unsafe { operation.GetActivateResult(&mut code, &mut client) }.ok()?;
                 code.ok().ok()?;
-                client?.cast::<IAudioClient>().ok()
+                AgileReference::new(&client?.cast::<IAudioClient>().ok()?).ok()
             })
             .ok_or(MediaError::Unavailable("computer sound"));
         let _ = self.0.send(result);
@@ -261,7 +262,9 @@ fn activate() -> Result<IAudioClient, MediaError> {
     .map_err(|_| MediaError::Unavailable("computer sound"))?;
     answer
         .recv_timeout(ACTIVATE_WAIT)
-        .map_err(|_| MediaError::Unavailable("computer sound"))?
+        .map_err(|_| MediaError::Unavailable("computer sound"))??
+        .resolve()
+        .map_err(|_| MediaError::Unavailable("computer sound"))
 }
 
 #[cfg(test)]

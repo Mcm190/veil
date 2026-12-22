@@ -43,7 +43,11 @@ pub(in crate::calendar::store) fn lock_directory(dir: &Path) -> io::Result<Direc
         guard.try_lock()?;
         fs::create_dir(&staged)?;
         let named = staged.join(&token);
-        if let Err(why) = File::create_new(&named).and_then(|_| fs::rename(&staged, &shared)) {
+        // Windows won't rename a directory while a file inside it is open.
+        let published = File::create_new(&named)
+            .map(drop)
+            .and_then(|()| fs::rename(&staged, &shared));
+        if let Err(why) = published {
             let _ = fs::remove_file(named);
             let _ = fs::remove_dir(staged);
             return Err(if shared.exists() { busy() } else { why });
@@ -74,6 +78,7 @@ fn recover(shared: &Path) -> io::Result<()> {
     if owners.next().is_some() || !owner.file_type()?.is_file() {
         return Err(busy());
     }
+    drop(owners);
     // A missing marker could belong to a different machine (or a cleared temp folder).
     // A timestamp alone can't distinguish a crashed process from a suspended one.
     let local = marker_path(token);

@@ -169,6 +169,33 @@ fn an_open_calendar_refreshes_other_writers_and_keeps_local_dismissals() {
 }
 
 #[test]
+fn reloading_a_deleted_meeting_in_the_same_zone_refreshes_calendar_queries() {
+    use super::super::tests::{at, draft};
+    let dir = tempfile::tempdir().unwrap();
+    let here = Zone::named("UTC").unwrap();
+    let mut writer = Store::open_in(Some(dir.path().into()), here);
+    let start = at(2026, 12, 7, 9, 0);
+    let id = writer
+        .put_in(None, &draft("Review", start), "Max", here)
+        .unwrap();
+    let mut reader = Store::open_in(Some(dir.path().into()), here);
+    let day = start.date;
+    let now = here.instant(start);
+
+    assert_eq!(reader.due_in(now, here)[0].id, id);
+    assert_eq!(reader.between_in(day, day, here)[0].event.id, id);
+    assert!(reader.days_with_meetings(day, day, here).contains(&day));
+
+    writer.remove(id).unwrap();
+    let current = fs::read(dir.path().join(FILE)).unwrap();
+    reader.reload_snapshot(Some(&current), here);
+
+    assert!(reader.due_in(now, here).is_empty());
+    assert!(reader.between_in(day, day, here).is_empty());
+    assert!(reader.days_with_meetings(day, day, here).is_empty());
+}
+
+#[test]
 fn the_directory_lock_excludes_other_writers_and_releases_after_save() {
     let dir = tempfile::tempdir().unwrap();
     let first = lock_directory(dir.path()).unwrap();

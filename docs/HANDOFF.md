@@ -39,9 +39,9 @@ checks that a MailCraft update can still read a received meeting and its local a
 On Linux the 14 December follow-up passed 529 `veil-app` tests with `dev-ui` enabled
 (11 ignored), app Clippy with warnings denied, rustfmt on the changed files,
 `tools/licences.py --check` and the `cargo deny` bans and sources checks.
-CAL-01 still needs native Windows and macOS verification, a scheduled call between two
-devices. Martin approved the MailCraft git dependency in the default build and the VEIL-04
-change in the PR.
+CAL-01 still needs native Windows and macOS verification and a scheduled call between two
+devices. Martin approved the MailCraft git dependency in the default build without a feature
+flag and the VEIL-04 change. [Maintainer decision on PR #160](https://github.com/UCSLabs/veil/pull/160#issuecomment-7873160910).
 
 ## Current work, 25/11/2026
 
